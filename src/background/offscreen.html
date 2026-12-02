@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- 1.6.6 Round16（分工A 冻结协议 §2.1 契约1/2）：Offscreen Document 宿主页。
+     由 service-worker.js 的 ensureOffscreenDocument() 经
+     chrome.offscreen.createDocument({ url: 'src/background/offscreen.html', reasons: ['USER_MEDIA','AUDIO_PLAYBACK'] })
+     挂载；offscreen.js 在此上下文中接收 OFFSCREEN_RECORD_AUDIO 消息并执行 tabCapture 音频捕获
+     与 16-bit PCM WAV 打包（跨域视频零 CORS 原声录制的后台通道）。 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>JP Offscreen Audio Recorder</title>
+</head>
+<body>
+  <script src="pcm-worklet.js"></script>
+  <script src="offscreen.js"></script>
+  <script src="offscreen-asr.js"></script>
+</body>
+</html>

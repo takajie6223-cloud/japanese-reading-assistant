@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>日语划词翻译 - 设置与生词本</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans', 'Microsoft YaHei', sans-serif;
+      font-size: 14px;
+      color: #1c1b22;
+      background: #f7f7fb;
+    }
+    .wrap { max-width: 860px; margin: 0 auto; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    .subtitle { color: #7d7d88; font-size: 13px; margin: 0 0 20px; }
+    .card {
+      background: #fff; border: 1px solid #e8e8f0; border-radius: 14px;
+      padding: 18px 20px; margin-bottom: 16px;
+    }
+    .card h2 { font-size: 15px; margin: 0 0 12px; }
+    .row { display: flex; align-items: center; gap: 10px; padding: 7px 0; flex-wrap: wrap; }
+    .row label { min-width: 130px; color: #3d3d48; }
+    .row .sub { color: #9a9aa4; font-size: 12px; }
+    .row input[type="text"], .row input[type="password"], .row input[type="number"], .row select {
+      flex: 1; min-width: 200px; padding: 7px 10px; border: 1px solid #d9d9e3; border-radius: 8px;
+      font-size: 13px; font-family: inherit;
+    }
+    .row input[type="range"] { flex: 1; }
+    .row input[type="checkbox"] { width: 16px; height: 16px; }
+    .hint { font-size: 12px; color: #9a9aa4; margin: 6px 0 0; line-height: 1.6; }
+    button {
+      all: unset; cursor: pointer; border-radius: 8px; padding: 7px 14px;
+      font-size: 13px; background: #f1f1f6; color: #1c1b22;
+    }
+    button:hover { background: #e6e6ee; }
+    button.primary { background: #4f46e5; color: #fff; }
+    button.primary:hover { background: #4338ca; }
+    button.danger { background: #fdecec; color: #c92a2a; }
+    button.danger:hover { background: #f9dcdc; }
+    .status { font-size: 12.5px; color: #4f46e5; margin-left: 8px; }
+    .status.err { color: #c92a2a; }
+
+    .vocab-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+    .vocab-tools input[type="text"] {
+      flex: 1; min-width: 200px; padding: 7px 10px; border: 1px solid #d9d9e3; border-radius: 8px; font-size: 13px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #f0f0f4; vertical-align: top; }
+    th { color: #7d7d88; font-weight: 500; font-size: 12px; white-space: nowrap; }
+    td .w { font-weight: 600; }
+    td .r { color: #9a9aa4; font-size: 12px; }
+    td .m { color: #3d3d48; }
+    td .s { color: #9a9aa4; font-size: 12px; }
+    td a { color: #4f46e5; text-decoration: none; }
+    td a:hover { text-decoration: underline; }
+    .tag { display: inline-block; background: #eef0ff; color: #4f46e5; border-radius: 4px; font-size: 11px; padding: 1px 6px; margin-left: 6px; }
+    .del { cursor: pointer; color: #c92a2a; background: none; font-size: 12px; padding: 2px 6px; }
+    .empty-tip { color: #b6b6c2; padding: 16px 0; text-align: center; }
+    .pager { display: flex; gap: 8px; justify-content: center; padding: 12px 0 0; }
+    /* 1.6.5 Round15：同步审计日志与媒体资产列表样式 */
+    .sync-log-item { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid #f0f0f4; font-size: 12px; }
+    .sync-log-item .lg-time { color: #9a9aa4; white-space: nowrap; font-size: 11px; }
+    .sync-log-item .lg-badge { flex: none; font-size: 11px; border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+    .lg-badge.ok { background: #e8f7ef; color: #1f8a4d; }
+    .lg-badge.err { background: #fdecec; color: #c92a2a; }
+    .lg-badge.fm { background: #fff7e6; color: #b8860b; }
+    .sync-log-item .lg-detail { color: #3d3d48; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .audio-clip-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid #f0f0f4; }
+    .audio-clip-row .ac-word { font-weight: 600; min-width: 92px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .audio-clip-row .ac-meta { flex: 1; color: #7d7d88; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .audio-clip-row button { font-size: 12px; padding: 4px 10px; flex: none; }
+    .sync-badge { font-size: 11px; border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+    /* v1.7.6 Round26（Track C）：同步遥测诊断面板 + 冲突解决抽屉样式（亮/暗双主题） */
+    .sync-badge.ok { background: #e8f7ef; color: #1f8a4d; }
+    .sync-badge.warn { background: #fff7e6; color: #b8860b; }
+    .sync-badge.err { background: #fdecec; color: #c92a2a; }
+    .sync-badge.idle { background: #f1f1f6; color: #7d7d88; }
+    .sync-telemetry-log-item {
+      display: flex; gap: 8px; align-items: baseline; padding: 5px 0;
+      border-bottom: 1px solid #f0f0f4; font-size: 12px;
+    }
+    .sync-telemetry-log-item .lg-time { color: #9a9aa4; white-space: nowrap; font-size: 11px; }
+    .sync-telemetry-log-item .lg-detail { color: #3d3d48; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sync-conflict-item {
+      border: 1px solid #ececf2; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; cursor: pointer;
+    }
+    .sync-conflict-item:hover { border-color: #c5c5f2; background: #fafaff; }
+    .sync-conflict-item .sc-word { font-weight: 600; font-size: 14px; }
+    .sync-conflict-item .sc-meta { color: #7d7d88; font-size: 12px; margin-left: 6px; }
+    .sync-conflict-item .sc-strategy {
+      display: inline-block; font-size: 11px; border-radius: 999px; padding: 1px 8px; margin-left: 6px;
+      background: #eef0ff; color: #4f46e5;
+    }
+    .sync-conflict-item .sc-summary { font-size: 12px; color: #3d3d48; margin-top: 4px; line-height: 1.6; overflow-wrap: anywhere; }
+    .sync-conflict-modal {
+      position: fixed; inset: 0; background: rgba(20, 20, 40, 0.42);
+      z-index: 1200; display: flex; align-items: center; justify-content: center;
+    }
+    .sync-conflict-modal[hidden] { display: none; }
+    .sync-conflict-modal-box {
+      background: #fff; border-radius: 14px; padding: 18px 20px; width: min(680px, 94vw);
+      max-height: 86vh; overflow: auto; box-shadow: 0 18px 48px rgba(20, 20, 40, 0.22);
+    }
+    .sync-conflict-modal-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .sync-conflict-modal-head h3 { margin: 0; font-size: 15px; }
+    .sync-conflict-modal-body { margin: 8px 0 4px; }
+    .sync-conflict-field-row {
+      display: grid; grid-template-columns: 92px 1fr 1fr; gap: 8px;
+      padding: 7px 8px; border-bottom: 1px solid #f0f0f4; font-size: 12.5px; align-items: baseline;
+    }
+    .sync-conflict-field-row .fc-k { color: #7d7d88; font-weight: 600; }
+    .sync-conflict-field-row .fc-local, .sync-conflict-field-row .fc-remote {
+      color: #3d3d48; overflow-wrap: anywhere; line-height: 1.55;
+    }
+    .sync-conflict-field-row.differs { background: #fff9e6; }
+    .sync-conflict-field-row.differs .fc-k::after { content: ' ≠'; color: #c92a2a; }
+    .sync-conflict-modal-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    @media (prefers-color-scheme: dark) {
+      .sync-badge.ok { background: #1d3a2a; color: #7ee2a8; }
+      .sync-badge.warn { background: #3a2f14; color: #f0c674; }
+      .sync-badge.err { background: #3d1919; color: #ff8787; }
+      .sync-badge.idle { background: #2a2a35; color: #a8a8b8; }
+      .sync-telemetry-log-item { border-color: #2c2c38; }
+      .sync-telemetry-log-item .lg-detail { color: #c9cdd6; }
+      .sync-conflict-item { border-color: #33333f; }
+      .sync-conflict-item:hover { border-color: #4c4c66; background: #232330; }
+      .sync-conflict-item .sc-summary { color: #c9cdd6; }
+      .sync-conflict-modal-box { background: #20202a; color: #e8e8f0; }
+      .sync-conflict-field-row { border-color: #2c2c38; }
+      .sync-conflict-field-row .fc-local, .sync-conflict-field-row .fc-remote { color: #c9cdd6; }
+      .sync-conflict-field-row.differs { background: #33290f; }
+    }
+    /* 1.6.7 Round17（分工A 任务A4）：字段合并明细抽屉（Merge Inspection Drawer）样式 */
+    .merge-drawer-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+    .merge-snapshot-meta {
+      font-size: 11px; color: #7d7d88; background: #f1f1f6; border-radius: 999px;
+      padding: 2px 10px; white-space: nowrap;
+    }
+    #merge-inspection-drawer {
+      position: fixed; top: 0; right: 0; height: 100vh; width: min(480px, 92vw);
+      background: #ffffff; border-left: 1px solid #e0e0ea; box-shadow: -12px 0 32px rgba(20, 20, 40, 0.14);
+      z-index: 1000; display: flex; flex-direction: column;
+    }
+    .merge-drawer-head {
+      display: flex; align-items: center; gap: 8px; padding: 14px 16px;
+      border-bottom: 1px solid #ececf2; flex: none;
+    }
+    .merge-drawer-head h3 { margin: 0; font-size: 15px; }
+    .merge-drawer-close {
+      margin-left: auto; border: none; background: #f1f1f6; color: #55555f;
+      border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 12px;
+    }
+    .merge-drawer-close:hover { background: #e4e4ec; }
+    .merge-diff-list { flex: 1; overflow: auto; padding: 10px 16px; }
+    .merge-diff-item { border: 1px solid #ececf2; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+    .merge-diff-item .md-word { font-weight: 600; font-size: 14px; }
+    .merge-diff-item .md-reading { color: #7d7d88; font-size: 12px; margin-left: 6px; }
+    .merge-diff-item .md-fields { margin: 6px 0; display: flex; gap: 6px; flex-wrap: wrap; }
+    .merge-diff-item .md-field-badge {
+      font-size: 11px; background: #fff7e6; color: #b8860b; border-radius: 999px; padding: 1px 8px;
+    }
+    .merge-diff-item .md-line { font-size: 12px; color: #3d3d48; line-height: 1.6; overflow-wrap: anywhere; }
+    .merge-diff-item .md-line .md-k { color: #9a9aa4; flex: none; }
+    .merge-diff-item .md-line.tags .md-tags span { display: inline-block; background: #eef4ff; color: #3a6ea8; border-radius: 4px; padding: 0 6px; margin-right: 4px; font-size: 11px; }
+    .merge-diff-item .md-line.tags .md-tags .md-tag-added { background: #e8f7ef; color: #1f8a4d; }
+    .merge-drawer-foot { flex: none; padding: 12px 16px; border-top: 1px solid #ececf2; display: flex; gap: 8px; align-items: center; }
+    .merge-drawer-status { font-size: 12px; color: #1f8a4d; }
+    .merge-drawer-status.err { color: #c92a2a; }
+    .merge-drawer-empty { color: #b6b6c2; font-size: 12px; padding: 18px 0; text-align: center; }
+    /* 1.6.6 Round16（分工A）：WebDAV 配置校验琥珀色引导横幅（亮/暗主题适配） */
+    .sync-config-banner {
+      display: flex; align-items: center; gap: 8px;
+      background: #fff7e6; color: #9a6700; border: 1px solid #f0d9a8;
+      border-radius: 8px; padding: 8px 12px; margin: 6px 0 4px;
+      font-size: 12.5px; line-height: 1.5;
+    }
+    .sync-config-banner.err { background: #fdecec; color: #c92a2a; border-color: #f5c2c2; }
+    @media (prefers-color-scheme: dark) {
+      .sync-config-banner { background: #3a2f14; color: #f0c674; border-color: #5a4a1e; }
+      .sync-config-banner.err { background: #3d1919; color: #ff8787; border-color: #5c2525; }
+    }
+    details summary { cursor: pointer; color: #4f46e5; font-size: 13px; }
+    details pre {
+      background: #f5f5fa; border-radius: 8px; padding: 12px; font-size: 12px;
+      line-height: 1.7; overflow: auto; color: #3d3d48;
+    }
+    /* v1.7.8 Round28（Track C）：FSRS 重拟合守卫徽章 + 渲染性能预算指示器样式
+       （亮/暗双主题沿用面板既有硬编码 + @media 暗色覆写写法；类内 display 覆盖
+       需配 [hidden]{display:none} 兼容默认隐藏态） */
+    .fsrs-refit-guard-badge, .fsrs-perf-budget-badge {
+      display: inline-block; font-size: 11px; border-radius: 999px; padding: 2px 10px;
+      white-space: nowrap; background: #eef0ff; color: #4f46e5;
+    }
+    .fsrs-refit-guard-badge[hidden], .fsrs-perf-budget-badge[hidden] { display: none; }
+    .fsrs-refit-guard-badge.warn { background: #fff7e6; color: #b8860b; }
+    .fsrs-refit-guard-badge.err { background: #fdecec; color: #c92a2a; }
+    .fsrs-perf-budget-badge.ok { background: #e8f7ef; color: #1f8a4d; }
+    .fsrs-perf-budget-badge.warn { background: #fff7e6; color: #b8860b; }
+    @media (prefers-color-scheme: dark) {
+      .fsrs-refit-guard-badge, .fsrs-perf-budget-badge { background: #2a2a45; color: #a5b4fc; }
+      .fsrs-refit-guard-badge.warn, .fsrs-perf-budget-badge.warn { background: #3a2f14; color: #f0c674; }
+      .fsrs-refit-guard-badge.err { background: #3d1919; color: #ff8787; }
+      .fsrs-perf-budget-badge.ok { background: #1d3a2a; color: #7ee2a8; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <!-- 历史演进注记保留：Round 28 · 收官打磨—FSRS 重拟合与性能预算 -->
+    <h1>日语划词翻译 <span class="tag" id="options-version-stamp" title="插件主版本（Round 30 · 双引擎直播实时字幕与新闻深度精读）">v1.8.0</span></h1>
+    <p class="subtitle">设置、生效范围与生词本管理（与「新闻取词生词本」数据完全独立）</p>
+
+    <div class="card">
+      <h2>每日学习目标（侧栏「今日学习」）</h2>
+      <div class="row">
+        <label for="dailyNew">每天新词</label>
+        <input type="number" id="dailyNew" min="0" max="50" step="1" style="min-width:90px;max-width:120px;flex:none;" />
+        <span class="sub">个（0 = 不学新词；来源：生词本未学词，可点「＋ 挑新词」从查词记录补充）</span>
+      </div>
+      <div class="row">
+        <label for="dailyRevMax">到期复习上限</label>
+        <input type="number" id="dailyRevMax" min="0" max="500" step="10" style="min-width:90px;max-width:120px;flex:none;" />
+        <span class="sub">个/天（0 = 不限量；按 FSRS 到期先后排序，超出部分留到明天）</span>
+      </div>
+      <p class="hint">今日队列 = 到期复习（优先）＋ 新词均匀穿插；新词首曝评分后进入 FSRS 调度。</p>
+    </div>
+
+    <div class="card">
+      <h2>学习提醒（P3）</h2>
+      <div class="row">
+        <label for="remindOn">每日提醒</label>
+        <input type="checkbox" id="remindOn" />
+        <span class="sub">到点有待复习/新词时弹系统通知（需系统允许浏览器通知）</span>
+      </div>
+      <div class="row">
+        <label for="remindTime">提醒时间</label>
+        <input type="time" id="remindTime" style="min-width:100px;max-width:130px;flex:none;" />
+        <span class="sub">默认 20:00</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>复习行为（P3）</h2>
+      <div class="row">
+        <label for="autoSpeak">新卡自动发音</label>
+        <input type="checkbox" id="autoSpeak" />
+        <span class="sub">复习/练习中新词首次出现时自动朗读一遍（正向卡）</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>触发方式</h2>
+      <div class="row">
+        <label for="enableSelection">划词翻译</label>
+        <input type="checkbox" id="enableSelection" />
+        <span class="sub">拖选日文词句后自动弹出气泡</span>
+      </div>
+      <div class="row">
+        <label for="enableDblclick">双击取词</label>
+        <input type="checkbox" id="enableDblclick" />
+        <span class="sub">双击日语单词（浏览器 ICU 分词）</span>
+      </div>
+      <div class="row">
+        <label for="captionClick">字幕点词</label>
+        <input type="checkbox" id="captionClick" />
+        <span class="sub">单击 YouTube 字幕取词，不暂停视频</span>
+      </div>
+      <div class="row">
+        <label for="fontSize">气泡字号</label>
+        <input type="range" id="fontSize" min="12" max="20" step="1" />
+        <span id="fontSizeVal" class="sub"></span>
+      </div>
+      <div class="row">
+        <label for="compactMode">简洁气泡</label>
+        <input type="checkbox" id="compactMode" />
+        <span class="sub">默认只显示首个义项，例句一并收起（点「展开全部」查看完整内容），适合快速扫读</span>
+      </div>
+      <div class="row">
+        <label for="grammarCard">语法句型识别</label>
+        <input type="checkbox" id="grammarCard" />
+        <span class="sub">划词时识别整句里的 JLPT 句型（N5→N1），点句型标签出接続・意味・例文卡</span>
+      </div>
+      <div class="row">
+        <label for="synCard">近义词辨析</label>
+        <input type="checkbox" id="synCard" />
+        <span class="sub">查询词与易混词同音/形近/近义时显示「辨」标签，点开看逐词区别与对比例句</span>
+      </div>
+      <div class="row">
+        <label for="idiomCard">惯用语识别</label>
+        <input type="checkbox" id="idiomCard" />
+        <span class="sub">整句里的惯用句/ことわざ/四字熟语（474 条）显示绿色标签，点开看读音・喻义・直译・例句，可收藏进生词本复习</span>
+      </div>
+      <div class="row">
+        <label for="hotkeysHint">显示快捷键提示</label>
+        <input type="checkbox" id="hotkeysHint" />
+      </div>
+
+      <div class="row">
+        <label for="ttsVoice">朗读嗓音</label>
+        <select id="ttsVoice"><option value="">自动（推荐）</option></select>
+        <button id="test-voice">试听</button>
+      </div>
+      <div class="row">
+        <label for="ttsRate">朗读语速</label>
+        <select id="ttsRate">
+          <option value="0.7">0.7×（慢）</option>
+          <option value="0.85">0.85×（稍慢）</option>
+          <option value="1">1×（默认）</option>
+          <option value="1.15">1.15×（稍快）</option>
+          <option value="1.3">1.3×（快）</option>
+          <option value="1.5">1.5×（很快）</option>
+        </select>
+      </div>
+      <p class="hint">仅列出系统已装日语嗓音；更多可到 系统设置 → 辅助功能 → 朗读内容 → 系统声音 下载（Kyoko 增强版最自然），装好后刷新本页即可选用。</p>
+    </div>
+
+    <div class="card">
+      <h2>翻译源</h2>
+      <div class="row">
+        <label for="provider">首选来源</label>
+        <select id="provider">
+          <option value="auto">自动（Google 与 clients5 并行竞速，MyMemory 兜底）</option>
+          <option value="google">仅 Google</option>
+          <option value="mymemory">仅 MyMemory</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="sentenceEngine">整句引擎</label>
+        <select id="sentenceEngine">
+          <option value="fast">快速（机翻竞速，约 1 秒出全句）</option>
+          <option value="llm">质量（本机 LLM 流式，首字约 0.3 秒逐步出）</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="enableLLM">启用 LLM 辅助</label>
+        <input type="checkbox" id="enableLLM" />
+        <span class="sub">OpenAI 兼容端点（默认指向本机模型网关，如 mlx_lm.server / Ollama）；联网时在线翻译优先，断网或在线源全部失败时才回退本机模型；词条无例句时模型还会在后台自动补 1 条日中例句</span>
+      </div>
+      <div class="row">
+        <label for="llmBaseUrl">Base URL</label>
+        <input type="text" id="llmBaseUrl" placeholder="http://127.0.0.1:8080/v1" />
+      </div>
+      <div class="row">
+        <label for="llmModel">模型</label>
+        <input type="text" id="llmModel" placeholder="qwen3.5:4b" />
+      </div>
+      <div class="row">
+        <label for="llmApiKey">API Key（可选）</label>
+        <input type="password" id="llmApiKey" placeholder="本机服务可留空" />
+      </div>
+      <div class="row">
+        <button id="test-llm">测试连接</button>
+        <span id="llm-status" class="status"></span>
+      </div>
+      <p class="hint">说明：Google 接口在国内网络下通常需要系统代理；不可用时自动改用 MyMemory。查过的词会缓存到本地，重复查询秒出。</p>
+    </div>
+
+    <!-- v1.8.0 Round 30：智能注音与声调（Smart Furigana & Pitch）设置面板 -->
+    <section class="card" id="smart-furigana-settings-card">
+      <h2>📖 智能注音与声调（Smart Furigana &amp; Pitch）</h2>
+      <div class="row">
+        <label for="jpFuriLevel">注音分级阈值</label>
+        <select id="jpFuriLevel">
+          <option value="all">全部汉字注音（All）</option>
+          <option value="N3+">N3 及以上难词注音（推荐）</option>
+          <option value="N2+">N2 及以上高阶词注音</option>
+          <option value="N1_only">仅 N1 与生僻超纲词注音</option>
+          <option value="vocab_only">仅我的在学生词本词条注音</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="jpFuriPitch">声调拍节线</label>
+        <input type="checkbox" id="jpFuriPitch" checked />
+        <span class="sub">在注音词上方渲染 NHK 高低音拍节框与核降标记（已标熟词自动隐藏注音，专名显示青色微标）</span>
+      </div>
+      <p class="hint">配合网页悬浮球「ふ」开关使用：在气泡或侧栏点「✓ 我认识 / 标为已会」后，对应熟词将即时隐藏假名防视觉拐杖。<span id="furi-settings-status" class="status"></span></p>
+    </section>
+
+    <!-- v1.8.0 Round 30：直播双引擎语音转写（本机 MLX :8090 + 浏览器本地 SODA）设置面板 -->
+    <section class="card" id="live-asr-settings-card">
+      <h2>🎙️ 直播双引擎语音转写（MLX :8090 + 本地 SODA）</h2>
+      <div class="row">
+        <label for="jpAsrEngine">首选识别引擎</label>
+        <select id="jpAsrEngine">
+          <option value="auto">智能双引擎（首选本机 MLX :8090，未启动自动无缝切本地 SODA）</option>
+          <option value="local-mlx">仅本机 MLX / Kotoba-Whisper（低延迟高精度）</option>
+          <option value="browser-soda">仅浏览器本地 SODA（零外部依赖离线识别）</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="jpAsrBaseUrl">本机 ASR 地址</label>
+        <input type="text" id="jpAsrBaseUrl" placeholder="http://127.0.0.1:8090" value="http://127.0.0.1:8090" />
+      </div>
+      <div class="row">
+        <button type="button" id="btn-test-asr-mlx" class="primary">🔌 一键检测 :8090 连通性</button>
+        <button type="button" id="btn-check-soda-ja">📦 检测/安装浏览器日语包 (SODA)</button>
+        <span id="asr-mlx-status" class="status"></span>
+      </div>
+      <p class="hint">端口隔离说明：本机语音服务默认独立运行在 <code>127.0.0.1:8090</code>（支持 <code>WS /v1/audio/stream</code> 流式与 <code>POST /v1/audio/transcriptions</code>，内置四层日语防幻觉），与上方 <code>:8080</code> 文本翻译模型互不抢占。</p>
+    </section>
+
+    <!-- v1.8.0 Round 30：Anki 沉浸制卡 2.0（Sentence Mining 2.0）设置面板 -->
+    <section class="card" id="anki-mining-settings-card">
+      <h2>🃏 Anki 沉浸制卡 2.0（Sentence Mining 2.0）</h2>
+      <div class="row">
+        <label for="jpAnkiDeck">目标牌组名</label>
+        <input type="text" id="jpAnkiDeck" placeholder="日语生词本" value="日语生词本" />
+      </div>
+      <div class="row">
+        <label for="jpAnkiMiningModel">笔记模板名</label>
+        <input type="text" id="jpAnkiMiningModel" placeholder="JP-Mining-v2" value="JP-Mining-v2" />
+      </div>
+      <div class="row">
+        <label for="jpAnkiFieldMap">自定义字段映射</label>
+        <textarea id="jpAnkiFieldMap" rows="2" style="flex:1;min-width:200px;padding:7px 10px;border:1px solid #d9d9e3;border-radius:8px;font-size:12px;font-family:monospace;" placeholder='可选 JSON（留空则自动匹配 JP-Mining-v2 十字段或 Basic/问答题/基本/ベーシック 正背面）'></textarea>
+      </div>
+      <div class="row">
+        <button type="button" id="btn-test-anki-connect" class="primary">🔌 检测 AnkiConnect 连接与模板</button>
+        <button type="button" id="btn-copy-anki-cors">📋 复制扩展 Origin 白名单配置</button>
+        <span id="anki-connect-status" class="status"></span>
+      </div>
+      <div class="hint" id="anki-cors-guide" style="margin-top:8px;padding:8px 12px;background:#f5f5fa;border-radius:8px;">
+        💡 <b>免配置直连与 Origin 排障提示</b>：本插件已内置会话规则自动重写 <code>127.0.0.1:8765</code> 请求头 <code>Origin: http://localhost</code> 实现零配置直连。若您的 AnkiConnect 启用了严格自定义白名单并报 403，可在 Anki → 工具 → 插件 → AnkiConnect（<code>2055492159</code>）→ 配置的 <code>webCorsOriginList</code> 中加入本扩展 Origin：<code id="anki-ext-origin-code">chrome-extension://...</code>
+      </div>
+    </section>
+
+    <div class="card">
+      <h2>生效范围</h2>
+      <div class="row">
+        <label for="allSites">在所有网站启用</label>
+        <input type="checkbox" id="allSites" />
+        <span class="sub">默认仅覆盖内置站点（YouTube / Yahoo! JAPAN / 读卖 / 文春 / X / JPX / 各大商超等）；开启后向所有网站注入</span>
+      </div>
+      <div class="row">
+        <label for="disabledSites">停用站点</label>
+        <input type="text" id="disabledSites" placeholder="example.com，多个用逗号分隔" />
+      </div>
+      <div class="row" style="margin-top: 8px">
+        <label for="add-site-input">手动添加站点</label>
+        <input type="text" id="add-site-input" placeholder="例：example.co.jp 或 https://example.co.jp" />
+        <button id="add-site-btn" class="primary">添加并启用</button>
+      </div>
+      <p class="hint">添加时浏览器会请求该站点的访问权限，授权后该站永久可用；也可在任意网页上右键 → 「日语划词翻译」→「在本站启用」。</p>
+      <div class="row"><label>已启用站点</label></div>
+      <ul id="user-sites" style="margin: 0; padding: 0; list-style: none;"></ul>
+      <p class="hint">停用站点精确到域名（含子域），优先级最高；也可在工具栏弹窗里快速开关当前站点。内置站点清单与完整说明见插件目录下 README.md。</p>
+    </div>
+
+    <div class="card">
+      <h2>生词本</h2>
+      <div class="vocab-tools">
+        <input type="text" id="vocab-search" placeholder="搜索词 / 释义 / 例句…" />
+        <button id="export-csv">导出 CSV</button>
+        <button id="export-tsv">导出 Anki TSV</button>
+        <button id="import-csv">导入</button>
+        <input type="file" id="import-file" accept=".csv,.tsv,.txt" style="display: none" />
+        <button id="clear-vocab" class="danger">清空生词本</button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 24%">词 / 句</th>
+            <th style="width: 30%">释义</th>
+            <th style="width: 34%">例句 / 出处</th>
+            <th style="width: 12%"></th>
+          </tr>
+        </thead>
+        <tbody id="vocab-body"></tbody>
+      </table>
+      <div id="vocab-empty" class="empty-tip" style="display: none">暂无收藏</div>
+      <div class="pager">
+        <button id="prev-page">上一页</button>
+        <span id="page-info" class="sub" style="font-size: 12px; color: #9a9aa4"></span>
+        <button id="next-page">下一页</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>☁️ 跨端增量同步（WebDAV / 增量快照）</h2>
+      <div class="row">
+        <label for="syncUrl">WebDAV URL</label>
+        <input type="text" id="syncUrl" placeholder="https://dav.jianguoyun.com/dav/日语生词/vocab-delta.json" />
+      </div>
+      <div class="row">
+        <label for="syncUser">用户名</label>
+        <input type="text" id="syncUser" placeholder="WebDAV 账号（坚果云用邮箱）" autocomplete="off" />
+      </div>
+      <div class="row">
+        <label for="syncPass">密码</label>
+        <input type="password" id="syncPass" placeholder="应用密码（勿填主密码）" autocomplete="new-password" />
+      </div>
+      <div class="row">
+        <label for="syncStrategy">冲突策略</label>
+        <select id="syncStrategy">
+          <option value="lww">LWW 智能合并（推荐）</option>
+          <option value="local-first">本地优先</option>
+          <option value="remote-first">云端优先</option>
+        </select>
+        <label for="syncDirection" style="margin-left: 12px">方向</label>
+        <select id="syncDirection">
+          <option value="both">双向（拉取合并后推送）</option>
+          <option value="push">仅推送</option>
+          <option value="pull">仅拉取</option>
+        </select>
+        <label style="margin-left: 12px"><input type="checkbox" id="syncAudio" /> 含原声切片</label>
+      </div>
+      <div class="row" style="margin-top: 8px">
+        <button id="sync-now" class="primary">立即同步</button>
+        <button id="export-delta">导出增量同步包 (.json)</button>
+        <button id="import-delta">导入合并同步包</button>
+        <input type="file" id="delta-file" accept=".json,application/json" style="display: none" />
+        <span id="sync-status" class="status"></span>
+      </div>
+      <p class="hint" id="sync-last">从未同步</p>
+      <!-- 1.6.5 Round15：自动同步调度（chrome.alarms 定时静默同步） -->
+      <div class="row" style="margin-top: 4px">
+        <label for="webdav-sync-interval">自动同步频率</label>
+        <select id="webdav-sync-interval">
+          <option value="0">仅手动同步</option>
+          <option value="30">每 30 分钟</option>
+          <option value="60">每 1 小时</option>
+          <option value="1440">每日</option>
+        </select>
+        <label style="margin-left: 12px"><input type="checkbox" id="webdav-sync-startup" /> 启动浏览器时同步</label>
+        <button id="webdav-refresh-status">🔄 刷新状态</button>
+      </div>
+      <!-- 1.6.5 Round15：云同步状态监控大盘（最近同步时间 / 状态徽章 / 审计日志列表） -->
+      <div id="webdav-sync-dashboard" style="margin-top: 10px; border-top: 1px dashed #e0e0ea; padding-top: 10px;">
+        <!-- 1.6.6 Round16（分工A 任务A5）：WebDAV 配置校验状态横幅（琥珀色显式引导条，warnCode≠NONE 时显示） -->
+        <div id="webdav-config-warning" class="sync-config-banner" hidden></div>
+        <div class="row" style="padding: 4px 0">
+          <label>最近同步</label>
+          <span id="webdav-last-sync-time" class="sub">从未同步</span>
+          <span id="webdav-sync-badge" class="sync-badge" style="margin-left: 10px; background: #f1f1f6; color: #7d7d88;">未同步</span>
+          <!-- 1.6.6：字段级智能合并统计徽章挂载点（最近一次同步 fieldMergedCount>0 时点亮） -->
+          <span id="webdav-field-merge-badge" class="sync-badge" style="margin-left: 6px; display: none; background: #fff7e6; color: #b8860b;">🔀 字段级智能合并 0 项</span>
+        </div>
+        <div class="row" style="padding: 2px 0">
+          <label>同步审计日志</label>
+          <span class="sub">最近 20 条（手动 / 定时 / 启动触发，新增・更新・冲突裁决明细）</span>
+        </div>
+        <ul id="webdav-sync-log-list" style="margin: 4px 0 0; padding: 0; list-style: none; max-height: 230px; overflow: auto;"></ul>
+        <!-- 1.6.7 Round17（分工A 任务A4）：字段合并明细抽屉入口 + 一键回滚 -->
+        <div class="merge-drawer-actions">
+          <button id="btn-open-merge-drawer">🔀 查看字段合并明细</button>
+          <button id="btn-rollback-last-sync" class="danger">↩ 撤销上次合并并回滚</button>
+        </div>
+      </div>
+      <!-- 1.6.7 Round17（分工A 任务A4）：字段合并明细抽屉（默认 hidden；快照徽标 / 逐词差异列表 / 抽屉内回滚） -->
+      <aside id="merge-inspection-drawer" hidden>
+        <div class="merge-drawer-head">
+          <h3>🔀 字段合并明细</h3>
+          <span id="merge-snapshot-meta" class="merge-snapshot-meta">…</span>
+          <button id="btn-close-merge-drawer" class="merge-drawer-close">✕ 关闭</button>
+        </div>
+        <div id="merge-diff-list" class="merge-diff-list"></div>
+        <div class="merge-drawer-foot">
+          <button id="btn-drawer-rollback" class="danger">↩ 撤销上次合并并回滚</button>
+          <span id="merge-drawer-status" class="merge-drawer-status"></span>
+        </div>
+      </aside>
+      <!-- 1.6.8 Round18（分工A）：快照空间审计与 GC 面板（环形队列 LIST / PRUNE / 按 ID 回滚） -->
+      <div id="snapshot-gc-panel" style="margin-top: 10px; border-top: 1px dashed #e0e0ea; padding-top: 10px;">
+        <div class="row" style="padding: 4px 0; flex-wrap: wrap">
+          <label>快照空间审计</label>
+          <span id="snapshot-total-bytes" class="sync-badge">0 B</span>
+          <label for="snapshot-max-count" style="margin-left: 12px">最大保留快照数</label>
+          <select id="snapshot-max-count">
+            <option value="1">1 份</option>
+            <option value="3">3 份</option>
+            <option value="5">5 份</option>
+            <option value="10">10 份</option>
+          </select>
+          <button id="btn-prune-snapshots" class="danger">🧹 仅保留最新快照</button>
+          <button id="btn-refresh-snapshots">🔄 刷新快照</button>
+        </div>
+        <div class="row" style="padding: 2px 0">
+          <label>历史快照</label>
+          <span class="sub">合并写入前自动留存（默认保留 3 份，可按份回滚或删除）</span>
+        </div>
+        <div id="snapshot-history-list" style="margin: 4px 0 0; display: flex; flex-direction: column; gap: 6px;"></div>
+        <div id="snapshot-history-empty" class="empty-tip" style="display: none">暂无历史快照（首次 WebDAV 同步合并前会自动留存）</div>
+        <span id="snapshot-gc-status" class="status" style="margin-top: 6px; display: inline-block;"></span>
+      </div>
+      <p class="hint">按 updatedAt 时间戳做 LWW 增量合并，删除以墓碑（tombstones）标记防止多端死灰复燃；远端同键文件会被整包替换（push），请确认 URL 指向生词同步专用的 JSON 文件。原声切片体积较大，默认不随同步上传，需要时勾选「含原声切片」。开启自动频率后由后台闹钟静默同步，无需手动点「立即同步」。</p>
+    </div>
+
+    <!-- 1.6.8 Round18（分工A）：用户自定义语法词块管理面板（CRUD / JSON·CSV 批量导入导出） -->
+    <div class="card" id="custom-grammar-panel">
+      <h2>🧩 自定义语法词块</h2>
+      <p class="hint" style="margin: 0 0 10px;">自定义句型与系统内置 71 条高频句型一并参与划词气泡的复合句型整块识别（最长匹配优先，内置表优先），可按考级或专业领域扩充。</p>
+      <div class="row">
+        <label for="custom-grammar-pattern">句型文本</label>
+        <input type="text" id="custom-grammar-pattern" placeholder="如：にほかならない（2~40 字符）" style="flex: 1" />
+        <label for="custom-grammar-jlpt" style="margin-left: 10px">等级</label>
+        <select id="custom-grammar-jlpt">
+          <option value="N1">N1</option>
+          <option value="N2">N2</option>
+          <option value="N3">N3</option>
+          <option value="N4">N4</option>
+          <option value="N5">N5</option>
+          <option value="CUSTOM">CUSTOM</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="custom-grammar-meaning">释义</label>
+        <input type="text" id="custom-grammar-meaning" placeholder="如：正是…；无非是…" style="flex: 1" />
+      </div>
+      <div class="row">
+        <label for="custom-grammar-example">例句</label>
+        <input type="text" id="custom-grammar-example" placeholder="如：努力の結果にほかならない。（可留空）" style="flex: 1" />
+      </div>
+      <div class="row" style="margin-top: 8px">
+        <button id="btn-add-custom-grammar" class="primary">➕ 添加词块</button>
+        <span id="custom-grammar-status" class="status"></span>
+      </div>
+      <div class="row" style="margin-top: 10px; border-top: 1px dashed #e0e0ea; padding-top: 10px">
+        <label for="custom-grammar-import-text">批量导入</label>
+        <textarea id="custom-grammar-import-text" rows="3" style="flex: 1; font-size: 12px; font-family: monospace;" placeholder='粘贴 JSON（[{"pattern":"…","meaning":"…"}] 或 {"chunks":[…]}) 或 CSV（pattern,jlpt,meaning,example）'></textarea>
+      </div>
+      <div class="row" style="margin-top: 6px">
+        <input type="file" id="custom-grammar-import-file" accept=".json,.csv,text/plain,application/json" style="display: none" />
+        <button id="btn-import-custom-grammar">📥 导入 JSON / CSV</button>
+        <button id="btn-export-custom-grammar">📤 导出 JSON</button>
+        <span id="custom-grammar-import-status" class="status"></span>
+      </div>
+      <div class="row" style="padding: 2px 0; margin-top: 8px">
+        <label>我的词块</label>
+        <span class="sub">启用开关即时生效（分词聚合最长匹配）；单条删除不恢复</span>
+      </div>
+      <div id="custom-grammar-list" style="margin: 4px 0 0; display: flex; flex-direction: column; gap: 6px;"></div>
+      <div id="custom-grammar-empty" class="empty-tip" style="display: none">暂无自定义词块（在上方录入或批量导入后，划词气泡即可整块识别）</div>
+    </div>
+
+    <!-- 1.6.9 Round19（分工A）：分片批量查词基准诊断面板（BATCH_LOOKUP_WORDS 端点健康检查） -->
+    <div class="card" id="batch-lookup-diag-panel">
+      <h2>⚡ 分片批量查词诊断</h2>
+      <p class="hint" style="margin: 0 0 10px;">向后台发送一组固定测试词（覆盖假名/汉字/片假名与重复词），验证 BATCH_LOOKUP_WORDS 端点的分片合并读取、命中统计与耗时——侧栏文章透视极速直连依赖此端点，异常时自动回落逐词查词。</p>
+      <div class="row">
+        <button id="run-batch-lookup-diag-btn" class="primary">⚡ 运行分片批量查词基准诊断</button>
+        <span id="batch-lookup-diag-status" class="status"></span>
+      </div>
+      <div id="batch-lookup-diag-result" class="empty-tip" style="display: none; margin-top: 8px; text-align: left;"></div>
+      <!-- v1.7.0 Round20（分工A）：批量事务入库 Dry-Run 诊断（dict-core 16 桶归并校验 + 最近真实事务摘要） -->
+      <div class="row" style="margin-top: 12px;">
+        <button id="batch-save-diag-btn" class="primary">🧪 验证批量事务归并（Dry-Run / 事务摘要）</button>
+        <span id="batch-save-diag-status" class="status"></span>
+      </div>
+      <p class="hint" style="margin: 6px 0 0;">构造 5 条测试词条（含重复词头与空词头）走 dict-core 16 桶归并校验（BATCH_SAVE_WORDS 端点同源纯函数），并展示最近一次真实批量入库事务摘要（jpBatchSaveLastSummary）；Dry-Run 模拟不写入任何数据。</p>
+      <div id="batch-save-diag-result" class="empty-tip" style="display: none; margin-top: 8px; text-align: left;"></div>
+      <!-- v1.7.1 Round21（分工A）：SW 解耦与桶键一致性自检（VERIFY_SW_DECOUPLING_STATE 消费端） -->
+      <div class="row" style="margin-top: 12px;">
+        <button id="sw-decouple-diag-btn" class="primary">🩺 运行 SW 解耦与桶键一致性自检</button>
+        <span id="sw-decouple-diag-status" class="status"></span>
+      </div>
+      <p class="hint" style="margin: 6px 0 0;">校验 service-worker.js 物理瘦身与 dict-core 解耦状态（8 个委托函数完整性、桶键 jpVocab_b0 ↔ jpVocab_0 双射往返、SW 物理行数 ≤ 7000 预算），审计快照落盘 jpSwDecouplingAuditLast。</p>
+      <div id="sw-decouple-diag-result" class="empty-tip" style="display: none; margin-top: 8px; text-align: left;"></div>
+      <!-- v1.7.2 Round22（Track A）：SW 性能遥测诊断（GET_SW_PERF_METRICS 消费端） -->
+      <div class="row" style="margin-top: 12px;">
+        <button id="sw-perf-metrics-btn" class="primary">📊 采集 SW 分片与批量事务性能遥测</button>
+        <span id="sw-perf-metrics-status" class="status"></span>
+      </div>
+      <p class="hint" style="margin: 6px 0 0;">读取 service-worker.js 分片冷加载平均耗时、查询缓存命中率与批量加词 P95 延迟（滑窗样本上限 50 条，存储落盘 jpSwPerfTelemetryLog）。</p>
+      <div id="sw-perf-metrics-result" class="empty-tip" style="display: none; margin-top: 8px; text-align: left;"></div>
+    </div>
+
+    <!-- v1.7.3 Round23（Track A）：错题本全局管理与数据治理面板（jpPracticeMistakeLog 检索 / 排序 /
+         单条移除 / 批量清理 / 全量导出；纯函数内核 buildMistakeGovernanceSummary 与
+         filterMistakeGovernanceEntries 来自 src/lib/dict-core.js，与侧栏错题二刷共享同一数据源） -->
+    <section class="card" id="mistake-gov-section">
+      <h2>📕 错题本全局管理与数据治理</h2>
+      <p class="hint" style="margin: 0 0 10px;">跨卡包收拢全部错题（jpPracticeMistakeLog）：按关键词与最低错误频次检索、按错误频次 / 最近出错 / 词条排序，支持单条消解移除、批量清理低频错题与全量 JSON / TSV 导出，与侧栏错题二刷实时同源。</p>
+      <div class="vocab-tools">
+        <input type="text" id="mistake-gov-search" placeholder="搜索词 / 读音 / 释义…" />
+        <select id="mistake-gov-sort" style="flex: none; min-width: 150px;">
+          <option value="wrongCount_desc">错误频次 ↓（默认）</option>
+          <option value="lastWrongAt_desc">最近出错 ↓</option>
+          <option value="word_asc">词条 A→Z</option>
+        </select>
+        <button id="mistake-gov-export-btn">📤 全量导出</button>
+        <button id="mistake-gov-clear-btn" class="danger">🧹 批量清理已掌握</button>
+      </div>
+      <div id="mistake-gov-list"></div>
+      <div id="mistake-gov-status" class="hint" style="margin: 8px 0 0;"></div>
+    </section>
+
+    <!-- v1.7.4 Round24（Track A）：FSRS 全局统合排程与遗忘风险看板 -->
+    <section class="card" id="fsrs-scheduler-section">
+      <h2>🧠 FSRS 全局统合排程与遗忘风险看板</h2>
+      <p class="hint" style="margin: 0 0 10px;">打通 16 桶生词本（jpVocab_b0~bf）与错题本（jpPracticeMistakeLog）数据孤岛：按 FSRS-4.5 瞬时可提取性 R = (1 + (19/81)·elapsedDays/S)^-0.5 统合评估全库记忆状态，展示平均稳定性 / 难度 / 可提取性、到期与高危（R&lt;0.9）计数与 JLPT 遗忘风险分布，并输出优先级降序的统合复习队列。</p>
+      <div class="vocab-tools">
+        <button id="fsrs-scheduler-refresh-btn">🔄 刷新记忆指标</button>
+      </div>
+      <div id="fsrs-scheduler-metrics-summary" class="hint" style="margin: 8px 0;">指标读取中…</div>
+      <div id="fsrs-scheduler-queue-list"></div>
+      <!-- v1.7.5 Round25（Track A）：UPDATE_VOCAB fsrs 白名单全字段同步状态指示（闭环 OBS-24-2） -->
+      <div id="fsrs-whitelist-status" class="hint" style="margin: 8px 0 0;"></div>
+      <div id="fsrs-scheduler-status" class="hint" style="margin: 8px 0 0;"></div>
+    </section>
+
+    <!-- v1.7.7 Round27（Track C）：FSRS 个性化排程看板（fitPersonalizedFsrsWeights 消费端）。
+         展示本地复习样本量与拟合态；「运行个性化拟合」#fsrs-fit-trigger-btn 调 study.js
+         确定性正则化梯度步进（L2 先验锚定默认权重，零随机），产出个性化初始稳定度
+         S0(1~4) / 初始难度偏移 d0Offset / 全局留存校准 retentionScalar，对比表 +
+         30 天记忆留存曲线 #fsrs-retention-curve-svg（标注 R=90% 最佳复习日）。
+         样本 < 20 条时安全降级 default-fallback（默认调度不受影响）；结果持久化
+         jpFsrsPersonalizationFit 供侧栏留存胶囊 / Popup 健康微标跨端消费。 -->
+    <section class="card" id="fsrs-personalization-panel">
+      <h2>🧠 FSRS 个性化排程看板</h2>
+      <p class="hint" style="margin: 0 0 10px;">基于本地积累的复习日志（词条复习态 + 错题记录确定性推导，非逐次原始日志）离线拟合个性化 FSRS 初始参数：初始稳定度 S₀(1~4)、初始难度偏移与全局留存校准因子。纯算术零随机、L2 先验锚定默认权重防过拟合；样本不足 20 条自动回退默认调度（不影响既有排程）。拟合结果同步至侧栏留存胶囊与 Popup 健康微标。</p>
+      <div class="vocab-tools">
+        <button id="fsrs-fit-trigger-btn" class="primary">🧠 运行个性化拟合</button>
+        <span id="fsrs-personalization-sample-count" class="sync-badge">样本量读取中…</span>
+        <span id="fsrs-personalization-mode-badge" class="sync-badge idle">未拟合</span>
+        <!-- v1.7.8 Round28（Track C）：FSRS 重拟合漂移守卫徽章 + 渲染性能预算指示器
+             （默认 hidden，由 options.js 尾置模块 __JP_OPTIONS_FSRS_REFIT__ 渲染：
+             读 jpFsrsRefitState（study.js FSRS_REFIT_STORAGE_KEY 写端）与
+             computeUiRenderAndShardPerfBudget 冻结 7 键输出） -->
+        <span id="fsrs-refit-drift-guard-badge" class="fsrs-refit-guard-badge" hidden>🛡️ 重拟合守卫待命</span>
+        <span id="fsrs-perf-budget-indicator" class="fsrs-perf-budget-badge" hidden>⏱️ 渲染预算待命</span>
+      </div>
+      <div id="fsrs-personalization-summary" class="hint" style="margin: 8px 0;">个性化拟合态读取中…</div>
+      <table id="fsrs-personalization-compare-table" style="width:100%;border-collapse:collapse;font-size:12.5px;">
+        <thead>
+          <tr style="text-align:left;color:var(--muted,#6b7280);">
+            <th style="padding:4px 6px;">评分档</th>
+            <th style="padding:4px 6px;">基线 S₀（天）</th>
+            <th style="padding:4px 6px;">个性化 S₀（天）</th>
+            <th style="padding:4px 6px;">偏移</th>
+          </tr>
+        </thead>
+        <tbody id="fsrs-personalization-compare-body">
+          <tr><td colspan="4" class="hint" style="padding:4px 6px;">运行拟合后生成对比（R27 确定性拟合 · 15 轮梯度步进）</td></tr>
+        </tbody>
+      </table>
+      <div id="fsrs-retention-curve-wrap" style="margin: 10px 0 4px;">
+        <svg id="fsrs-retention-curve-svg" viewBox="0 0 520 220" width="100%" height="220" role="img" aria-label="30 天记忆留存曲线"><text x="260" y="110" text-anchor="middle" font-size="12" fill="#888">运行个性化拟合后生成 30 天留存曲线 R(t)</text></svg>
+      </div>
+      <div id="fsrs-personalization-status" class="hint" style="margin: 8px 0 0;"></div>
+    </section>
+
+    <!-- v1.7.6 Round26（Track C）：WebDAV 全局同步遥测诊断面板（GET_SYNC_TELEMETRY 消费端）。
+         展示同步健康状态 / 队列积压数 / 退避倒计时 / 最近 10 条同步事件遥测日志，
+         「立即重试」#sync-manual-retry-btn 直发 TRIGGER_SYNC_RETRY；端点缺席（Track A
+         未合流）时降级为离线兜底态不爆雷。冲突解决抽屉见下方 #sync-conflict-section。 -->
+    <section class="card" id="sync-telemetry-panel">
+      <h2>🛰️ 多端同步遥测诊断</h2>
+      <p class="hint" style="margin: 0 0 10px;">实时读取 WebDAV 增量同步状态机（GET_SYNC_TELEMETRY）：同步健康胶囊、队列积压深度、指数退避倒计时与最近 10 条同步事件日志（成功/失败/原因码）。弱网重试由后台状态机自动编排，此面板提供可观测性与人工兜底入口。</p>
+      <div class="vocab-tools">
+        <button id="sync-telemetry-refresh-btn">🔄 刷新遥测</button>
+        <button id="sync-manual-retry-btn" class="primary">🚀 立即重试同步</button>
+        <span id="sync-telemetry-health" class="sync-badge">读取中…</span>
+      </div>
+      <div id="sync-telemetry-summary" class="hint" style="margin: 8px 0;">遥测指标读取中…</div>
+      <div id="sync-telemetry-backoff" class="hint" style="margin: 0 0 8px;"></div>
+      <div id="sync-telemetry-log-list"></div>
+      <div id="sync-telemetry-status" class="hint" style="margin: 8px 0 0;"></div>
+    </section>
+
+    <!-- v1.7.6 Round26（Track C）：增量同步冲突解决抽屉（RESOLVE_SYNC_CONFLICT 消费端）。
+         逐条并排对比本地与远端词条/FSRS 状态，支持一键「保留本地」「采纳远端」或
+         「智能合并（保留双方/最新 FSRS）」；点击词条行弹出 #sync-conflict-modal 逐字段
+         对比抽屉，按 buildSyncConflictViewModel 推荐策略预选，闭环落盘。 -->
+    <section class="card" id="sync-conflict-section">
+      <h2>⚖️ 同步冲突解决抽屉</h2>
+      <p class="hint" style="margin: 0 0 10px;">多端并发改写同一词条且无法自动调和时，冲突项进入待决队列（GET_SYNC_STATUS.conflictPending）。此处逐条展示本地/远端差异摘要与推荐合并策略（buildSyncConflictViewModel），点击展开逐字段对比抽屉并一键裁决。</p>
+      <div class="vocab-tools">
+        <button id="sync-conflict-refresh-btn">🔄 刷新冲突队列</button>
+        <span id="sync-conflict-count" class="sync-badge">0 条待决</span>
+      </div>
+      <div id="sync-conflict-list"></div>
+      <div id="sync-conflict-status" class="hint" style="margin: 8px 0 0;"></div>
+      <!-- 冲突解决模态抽屉（默认隐藏，点击冲突行展开；Esc/关闭钮收回） -->
+      <div class="sync-conflict-modal" id="sync-conflict-modal" hidden role="dialog" aria-modal="true" aria-labelledby="sync-conflict-modal-title">
+        <div class="sync-conflict-modal-box">
+          <div class="sync-conflict-modal-head">
+            <h3 id="sync-conflict-modal-title">冲突对比</h3>
+            <button type="button" class="del" id="sync-conflict-modal-close-btn" title="关闭对比抽屉">✕</button>
+          </div>
+          <p class="hint" id="sync-conflict-modal-recommend"></p>
+          <div id="sync-conflict-modal-body" class="sync-conflict-modal-body"></div>
+          <div class="sync-conflict-modal-actions">
+            <button type="button" id="sync-conflict-keep-local-btn">💾 保留本地</button>
+            <button type="button" id="sync-conflict-take-remote-btn">☁️ 采纳远端</button>
+            <button type="button" id="sync-conflict-smart-merge-btn" class="primary">🧠 智能合并（保留双方/最新 FSRS）</button>
+          </div>
+          <div id="sync-conflict-modal-status" class="hint"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 1.6.5 Round15：媒体资产管理中心（音频枚举 / 试听 / 单项删除 / 孤儿 GC） -->
+    <div class="card" id="audio-asset-manager-card">
+      <h2>🎙️ 媒体资产管理中心</h2>
+      <p class="hint" id="audio-asset-summary" style="margin: 0 0 10px;">音频资产统计读取中…</p>
+      <div class="vocab-tools">
+        <button id="btn-gc-orphan-audio" class="danger">🧹 一键清理孤儿音频 (GC)</button>
+        <button id="btn-refresh-audio-list">🔄 刷新列表</button>
+      </div>
+      <div id="audio-clip-list"></div>
+      <div id="audio-clip-empty" class="empty-tip" style="display: none">暂无已录制的原声切片（在视频页面或「🎧 影音学习舱」点「🎙️ 原声收藏」后可在此管理）</div>
+    </div>
+
+    <div class="card">
+      <h2>数据与隔离说明</h2>
+      <p class="sub" id="dict-version" style="margin:0 0 10px">词典数据版本：读取中…</p>
+      <details>
+        <summary>展开：本插件与「新闻取词生词本」的隔离方式</summary>
+        <pre>· 独立扩展：与本机已装的「新闻取词生词本 1.4.7」是两个扩展，浏览器自动分配不同 ID；
+· 存储隔离：本插件只用 jpSettings / jpSecrets / jpVocab / jpPersonal 四个键，
+  不读写生词本插件的 settings / vocab / personalDict；
+· 页面隔离：气泡 UI 在独立的闭式 Shadow DOM 中（宿主标记 data-jpt / window.__jptHost），
+  类名全部 jp- 前缀，不污染页面样式，也不受页面样式影响；
+· 文件隔离：全部文件位于「日文翻译插件」目录，未改动生词本插件的任何文件。</pre>
+      </details>
+      <div class="row" style="margin-top: 12px">
+        <button id="clear-personal" class="danger">清空查询缓存</button>
+        <span class="sub">查询缓存（jpPersonal）只用于加速重复查询，不影响收藏</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- v1.7.0 Round20（分工A）：dict-core 词典核心纯函数库（UMD → globalThis.__JP_DICT_CORE__，
+       批量事务归并 Dry-Run 诊断依赖；须先于 options.js 加载） -->
+  <script src="../lib/dict-core.js"></script>
+  <!-- v1.7.6 Round26（Track C）：study.js 同步视图模型内核（ESM module → globalThis.__JP_STUDY_UTILS__，
+       冲突解决抽屉 buildSyncConflictViewModel / 遥测面板 summarizeSyncTelemetryMetrics 依赖；
+       module 脚本为 deferred 执行，options.js 消费端全部惰性引用 → 加载顺序无耦合） -->
+  <script type="module" src="../lib/study.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

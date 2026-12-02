@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>日语本地音视频 / 播客沉浸学习舱</title>
+  <!-- v1.6.7：三舱公共导航样式统一收拢至 ../common/hub-nav.css（player.css 不再重复维护） -->
+  <link rel="stylesheet" href="../common/hub-nav.css" />
+  <link rel="stylesheet" href="player.css" />
+</head>
+<body>
+  <!-- v1.6.6 三大学习舱统一导航壳层（与 __JP_MEDIA_PLAYER__.renderUniversalHubNav('media') 输出一致，加载后幂等重写）；
+       v1.7.6（Round 26 分工B）新增 #hub-sync-badge 三舱通用同步状态胶囊（GET_SYNC_STATUS 实时刷新，
+       is-synced / is-syncing / is-offline-queued / is-conflict 四态，样式收拢于 ../common/hub-nav.css） -->
+  <nav id="universal-hub-nav" class="universal-hub-nav" aria-label="本地学习中心导航"><span class="hub-nav-brand">📚 本地沉浸学习中心</span><span class="hub-nav-links"><a href="../media/player.html" class="hub-nav-item active" data-hub="media">🎬 影音与播客舱</a><a href="../pdf/viewer.html" class="hub-nav-item" data-hub="pdf">📄 PDF 阅读舱</a><a href="../epub/viewer.html" class="hub-nav-item" data-hub="epub">📖 ePub 电子书舱</a></span><span id="hub-sync-badge" class="hub-sync-badge" hidden></span><span class="hub-nav-hint">Alt+1 / 2 / 3 快速切舱</span></nav>
+  <header id="bar">
+    <div class="title">🎧 日语本地音视频 / 播客沉浸学习舱</div>
+    <div class="spacer"></div>
+    <button id="btn-pick-media" class="tbtn" type="button">📂 选择视频/音频 (MP4/WebM/MP3/M4A/WAV)</button>
+    <input id="input-media-file" type="file" multiple accept="video/*,audio/*,.mp4,.webm,.mkv,.mp3,.m4a,.wav,.ogg,.aac" hidden />
+    <button id="btn-pick-sub" class="tbtn" type="button">📜 导入字幕 (SRT/VTT/LRC)</button>
+    <input id="input-sub-file" type="file" multiple accept=".srt,.vtt,.lrc,.ass,.ssa,text/plain,text/vtt,application/x-subrip" hidden />
+    <!-- v1.6.7：多集播放列表批量导入（一次选入多集音视频+字幕，自动配对成播放列表） -->
+    <button id="btn-import-playlist" class="tbtn" type="button" title="一次批量导入多集音视频+字幕，自动配对成播放列表并按集数自然排序">🎬 批量导入播放列表</button>
+    <input id="input-playlist-files" type="file" multiple accept="video/*,audio/*,.mp4,.webm,.mkv,.mp3,.m4a,.wav,.ogg,.aac,.srt,.vtt,.ass,.ssa,.lrc" hidden />
+    <button id="btn-toggle-playlist" class="tbtn" type="button" title="展开/收起右侧播放列表抽屉">📃 播放列表 <span id="playlist-count-badge" class="playlist-count-badge" hidden>0</span></button>
+    <span id="media-status"></span>
+  </header>
+
+  <!-- 拖拽上传热区：整页均可拖入（媒体文件 / .srt / .vtt / .lrc） -->
+  <main id="drop-zone">
+    <section id="stage-col">
+      <div id="player-shell">
+        <video id="media-player" controls crossorigin="anonymous"></video>
+        <!-- v1.6.9：双字幕同屏分层渲染浮层（.subtitle-line-primary 主日文行保留点词查词交互
+             / .subtitle-line-secondary 副译文行；随时间轴偏移与 dualSubtitleEnabled 联动） -->
+        <div id="subtitle-overlay" class="subtitle-overlay" hidden></div>
+      </div>
+      <div id="wave-strip">
+        <canvas id="wave-canvas" width="960" height="64"></canvas>
+        <div id="media-meta">把本地视频/音频与 SRT/VTT/LRC 字幕歌词拖进页面，或用顶部按钮选择；解码后可在波形上直接拖拽微调 A-B 复读区间。</div>
+      </div>
+      <div id="current-subtitle-stage" data-start-time="" data-end-time=""></div>
+      <div id="control-bar">
+        <div class="ctrl-group">
+          <button id="btn-speed-075" class="tbtn" type="button" data-speed="0.75">0.75x</button>
+          <button id="btn-speed-100" class="tbtn tbtn-on" type="button" data-speed="1.0">1.0x</button>
+          <button id="btn-speed-125" class="tbtn" type="button" data-speed="1.25">1.25x</button>
+        </div>
+        <div class="ctrl-group">
+          <!-- v1.6.8：常驻倍速选择胶囊（0.5~2.0 六档）与当前倍速徽标 -->
+          <label class="hub-rate-pill" for="playback-rate-select" title="常驻倍速选择胶囊（六档）">⏩ 倍速</label>
+          <select id="playback-rate-select" class="hub-rate-pill" aria-label="播放倍速选择（0.5 / 0.75 / 1.0 / 1.25 / 1.5 / 2.0）">
+            <option value="0.5">0.5x</option>
+            <option value="0.75">0.75x</option>
+            <option value="1.0" selected>1.0x</option>
+            <option value="1.25">1.25x</option>
+            <option value="1.5">1.5x</option>
+            <option value="2.0">2.0x</option>
+          </select>
+          <span id="playback-rate-badge" class="playback-rate-badge" title="当前播放倍速">1.0x</span>
+        </div>
+        <div class="ctrl-group audio-track-actions">
+          <!-- v1.7.0：多音轨切换下拉胶囊（loadedmetadata 枚举 video.audioTracks；
+               日文原声轨 isJapanese 优先，jpMediaPreferredAudioLang 偏好记忆） -->
+          <label class="hub-rate-pill" for="audio-track-select" title="音轨切换（多音轨视频可用，日文原声优先）">🎧 音轨</label>
+          <select id="audio-track-select" class="hub-audio-track-select" title="切换音轨"><option value="ja">🔊 日语原声 (默认)</option></select>
+        </div>
+        <div class="ctrl-group shortcuts-actions">
+          <!-- v1.7.0：键盘快捷键速查浮层触发按钮（Alt+? 亦可开关 #media-shortcuts-modal） -->
+          <button id="media-shortcuts-btn" class="hub-tab-pill" type="button" title="快捷键速查 (Alt+?)">⌨️ 快捷键</button>
+        </div>
+        <div class="ctrl-group">
+          <button id="btn-ab-loop" class="tbtn" type="button" title="播放到当前句末尾自动跳回句首">🔁 单句循环 (A-B 复读)</button>
+          <button id="btn-capture-current" class="tbtn tbtn-primary" type="button" title="无损截取当前字幕句 16-bit PCM WAV 原声并收藏入生词本（Alt+V）">🎙️ 截取当前句原声入库 (Alt+V)</button>
+        </div>
+        <div class="ctrl-group ab-export-actions">
+          <!-- v1.6.8：A-B 选区无损 WAV 导出与裸句听力卡一键入库 -->
+          <button id="btn-export-ab-wav" class="tbtn" type="button" title="将当前 A-B 选区原声无损导出为 16kHz 单声道 16-bit PCM WAV 文件下载">💾 导出选区 WAV</button>
+          <button id="btn-save-ab-card" class="tbtn" type="button" title="将当前 A-B 选区字幕文本与原声切片一键存为裸句听力卡（ADD_VOCAB_WITH_AUDIO）">★ 存为裸句听力卡</button>
+          <!-- v1.7.1：A-B 选区收集册（jpMediaAbSavedSegments，FIFO 100 条）与 TSV/JSON 批量导出 -->
+          <button id="ab-save-segment-btn" class="tbtn" type="button" title="将当前 A-B 选区（含主/副字幕句文本与媒体标题）存入复读选区收集册，最多保留最近 100 条（FIFO）">📥 保存当前 A-B 选区</button>
+          <button id="ab-export-btn" class="tbtn" type="button" title="将已收集的 A-B 复读选区一键导出为 TSV（Anki 兼容：日语原句 / 中文译文 / 起止时间戳 / 媒体标题）">📦 导出 A-B 选区 (TSV)</button>
+          <!-- v1.7.2：A-B 选区真实 WAV 二进制合成导出（synthesizeAbSegmentWavBuffer：44 字节
+               RIFF/WAVE PCM 16-bit，文件名 jp-ab-<起ms>-<止ms>.wav 与 Anki TSV [sound:...] 引用联动） -->
+          <button id="ab-export-wav-btn" class="tbtn" type="button" title="将当前 A-B 选区合成为 16-bit PCM WAV 音频文件下载（16kHz 单声道，文件名 jp-ab-<起ms>-<止ms>.wav，与 Anki TSV 第 5 列 [sound:...] 音频引用联动）">🎵 合成选区 WAV</button>
+          <!-- v1.7.3：A-B 收集册全量多媒体 ZIP 打包（buildAbCollectionZipArchive：纯 JS 标准
+               PKZIP STORE 模式，收集册全部选区 WAV + 5 列 Anki TSV 单包下载） -->
+          <button id="ab-export-zip-btn" class="tbtn" type="button" title="一键将 A-B 收集册全部选区合成为 WAV 音频切片并连同 5 列 Anki TSV（含 [sound:...] 音频引用）打包为单个 jp-ab-collection.zip 下载（当前媒体已解码时取真实采样切片，否则合成引导波形）">📦 打包媒体库 ZIP</button>
+          <span id="ab-export-status" class="ab-export-status" hidden></span>
+          <!-- v1.7.5（Round 25 分工B）：跟读录音按钮（Alt+M 开关；getUserMedia + Web Audio
+               采集单声道 PCM，无麦克风/无头环境自动降级为注入样本或确定性模拟信号）与
+               评分结果徽章（computeShadowingPitchMatch：YIN 基频 + DTW 0~100 综合分与
+               音高/节奏/音节命中分项，录音状态 .is-recording 红色脉动徽章） -->
+          <button id="media-shadow-record-btn" class="tbtn hub-shadow-record-pill" type="button" title="跟读录音：对齐 A-B 选区或当前句开始录音（Alt+M 开关），结束后自动与原声进行 YIN 基频提取 + DTW 动态时间规整双轨对比评分；无麦克风或无头环境自动降级为注入测试样本或确定性模拟信号完成端到端评分">🎤 跟读录音 (Alt+M)</button>
+          <span id="media-shadow-score-badge" class="media-shadow-score-badge hub-shadow-score-badge" hidden></span>
+          <!-- v1.7.6（Round 26 分工B）OBS-25-1 环境底噪自适应校准：#media-shadow-calibrate-btn
+               采集 200ms 环境静音计算 RMS 底噪基线并动态修正 YIN 静音门限（钳制 [0.004, 0.06]，
+               无麦克风/无头环境走确定性降级样本）+ #media-shadow-calibrate-status 校准结果提示 -->
+          <button id="media-shadow-calibrate-btn" class="tbtn hub-shadow-record-pill" type="button" title="底噪校准（OBS-25-1）：采集 200ms 环境静音计算 RMS 底噪基线，动态修正跟读评分的 YIN 静音门限（钳制于 [0.004, 0.06] 安全区间）；无麦克风或无头环境自动降级为确定性校准样本，校准配置随跟读历史纳入增量同步">🎚️ 底噪校准</button>
+          <span id="media-shadow-calibrate-status" class="media-shadow-calibrate-status" hidden title="最近一次环境底噪校准结果（底噪 RMS 与推荐静音门限）"></span>
+          <!-- v1.7.7（Round 27 分工B）：底噪校准多环境档案选择器（quiet-room / normal-indoor /
+               noisy-commute 三档，manageShadowNoiseProfile 管理 + jpMediaShadowNoiseProfile
+               持久化）与 7 天超期重校准提醒微标 -->
+          <select id="shadow-noise-profile-select" class="shadow-noise-profile-select" title="底噪校准多环境档案：切换当前环境档位（每档独立记忆校准门限，超 7 天建议重校准）">
+            <option value="quiet-room">🤫 安静房间</option>
+            <option value="normal-indoor">🏠 普通室内</option>
+            <option value="noisy-commute">🚃 通勤嘈杂</option>
+          </select>
+          <span id="shadow-recal-hint" class="shadow-recal-hint" hidden title="当前档案底噪校准已超 7 天（或从未校准），建议重新点击「🎚️ 底噪校准」">⏳ 建议重校准</span>
+          <!-- v1.7.7（Round 27 分工B）：跟读节奏与停顿指标徽章（analyzeShadowRhythmAndPauses：
+               MPS 莫拉每秒 / 速度档 on-tempo / 异常停顿数） -->
+          <span id="shadow-rhythm-metrics" class="shadow-rhythm-metrics" hidden title="跟读节奏指标：MPS 莫拉每秒语速、与参考语速比值档位、异常停顿（>300ms）计数"></span>
+          <!-- v1.7.8（Round 28 分工B）：连读语调自然度徽章（evaluateSandhiAndPhraseIntonation：
+               复合词去核化 / 助词附着 / 句末升调降调，native-like/fluent/stiff/choppy 四档
+               is-grade-* 状态类）与 YIN 帧缓冲池复用性能角标（optimizeShadowAudioFramePool） -->
+          <span id="shadow-sandhi-intonation-badge" class="shadow-sandhi-intonation-badge" hidden title="连读与句末语调自然度：复合词去核化 / 助词附着 / 句末升调降调（native-like ≥88 / fluent ≥72 / stiff ≥55 / choppy <55）"></span>
+          <span id="shadow-frame-pool-stat" class="shadow-frame-pool-stat" hidden title="YIN 帧缓冲池复用诊断（帧长 2048 / 池容量 16）"></span>
+          <!-- v1.7.9（Round 29 分工B）：人工听感反馈校准胶囊（evaluateHumanVoiceFeedbackCalibration：
+               ≥3 条有效反馈激活钳制微调，音高容差 ±0.35st / 语速边界 ±0.45MPS，is-confidence-*
+               四档状态类）、跨句韵律连贯量表（evaluateCrossSentenceProsodyContinuity：2~10 句窗口，
+               停顿比 0.8~1.35，is-continuity-* 四档）与帧池自适应压力角标
+               （computeShadowFramePoolAdaptivePressure：8~32 槽位动态容量，is-mode-*/is-gc-*） -->
+          <span id="shadow-voice-calibration-pill" class="shadow-voice-calibration-pill" hidden title="人工听感校准状态与置信度档位：🎤 校准 <高置信/中置信/样本不足> · n条（≥3 条有效反馈激活，音高容差 ±0.35st / 语速边界 ±0.45MPS 钳制微调）"></span>
+          <span id="shadow-prosody-continuity-meter" class="shadow-prosody-continuity-meter" hidden title="跨句韵律连贯量表：🌀 跨句 <分> <连贯/顺畅/断续/破碎> · 停顿 <契合%>%（n句）（句间停顿比 0.8~1.35 / 句首基频重置 ±1.2st / 语速变异系数，2~10 句窗口）"></span>
+          <span id="shadow-pool-adaptive-badge" class="shadow-pool-adaptive-badge" hidden title="帧池自适应压力：🧠 帧池 <槽位>槽 · <稳定/扩容/收缩>（GC <低/中/高>）（峰值并发驱动 8~32 槽位动态容量，2048 Float32 帧/槽）"></span>
+        </div>
+        <div class="ctrl-group">
+          <!-- v1.6.8：字幕样式实时微调浮层（字号 / 背景遮罩 / 底部边距 / 双语顺序） -->
+          <button id="btn-subtitle-style" class="tbtn" type="button" title="实时微调字幕字号 / 背景遮罩透明度 / 底部边距 / 双语上下顺序">🎨 字幕样式</button>
+          <div id="subtitle-style-popover" class="subtitle-style-popover hub-popover-panel" hidden>
+            <div class="sub-style-row">
+              <label for="sub-font-size-slider">字号 <span id="sub-font-size-value">22px</span></label>
+              <input type="range" id="sub-font-size-slider" min="16" max="36" step="1" value="22" />
+            </div>
+            <div class="sub-style-row">
+              <label for="sub-bg-opacity-slider">背景遮罩 <span id="sub-bg-opacity-value">0.65</span></label>
+              <input type="range" id="sub-bg-opacity-slider" min="0" max="0.95" step="0.05" value="0.65" />
+            </div>
+            <div class="sub-style-row">
+              <label for="sub-offset-slider">底部边距 <span id="sub-offset-value">24px</span></label>
+              <input type="range" id="sub-offset-slider" min="8" max="120" step="1" value="24" />
+            </div>
+            <!-- v1.6.9：字幕时间轴微调控制组（±5.0s，步长 0.1s，一键归零） -->
+            <div class="sub-style-row subtitle-offset-controls">
+              <label>时间轴偏移 <span id="subtitle-offset-value">+0.0s</span></label>
+              <div class="subtitle-offset-knobs">
+                <button id="subtitle-offset-minus" class="tbtn" type="button" title="字幕整体提前 0.1s">−0.1s</button>
+                <input type="range" id="subtitle-offset-slider" min="-5" max="5" step="0.1" value="0" aria-label="字幕时间轴偏移（-5.0 ~ +5.0 秒）" />
+                <button id="subtitle-offset-plus" class="tbtn" type="button" title="字幕整体延后 0.1s">+0.1s</button>
+              </div>
+              <button id="subtitle-offset-reset" class="tbtn" type="button" title="时间轴偏移一键归零">0.0s 重置</button>
+            </div>
+            <div class="sub-style-row">
+              <label for="sub-swap-bilingual"><input type="checkbox" id="sub-swap-bilingual" /> 中上日下（双语翻转）</label>
+            </div>
+            <div class="sub-style-row">
+              <label for="dual-subtitle-toggle"><input type="checkbox" id="dual-subtitle-toggle" checked /> 双字幕同屏（主日文 + 副译文）</label>
+            </div>
+          </div>
+        </div>
+        <div class="ctrl-group dual-subtitle-actions">
+          <!-- v1.6.9：第二份副字幕文件装载（与主字幕同屏分层对照） -->
+          <button id="load-secondary-subtitle-btn" class="tbtn" type="button" title="加载第二份副字幕文件（SRT/VTT/ASS/SSA/LRC），与主字幕同屏分层对照显示">➕ 加载副字幕</button>
+          <input type="file" id="secondary-subtitle-input" accept=".srt,.vtt,.ass,.ssa,.lrc" hidden />
+        </div>
+        <div class="ctrl-group sub-karaoke-offset-actions">
+          <!-- v1.7.3：副字幕卡拉OK独立时序偏移微调（jpMediaSubKaraokeOffsetMs，±5000ms 步长 100；
+               正值延后高亮、负值提前，与主字幕时间轴偏移符号约定一致；作用于双轨卡拉OK渲染时钟） -->
+          <label class="hub-rate-pill" for="sub-karaoke-offset-input" title="副字幕卡拉OK独立时序偏移（修正外挂双语副行字幕微小延迟）">🎤 副卡拉OK偏移</label>
+          <input type="range" id="sub-karaoke-offset-input" min="-5000" max="5000" step="100" value="0" aria-label="副字幕卡拉OK时序偏移（-5000 ~ +5000 毫秒，步长 100）" />
+          <span id="sub-karaoke-offset-value" class="sub-karaoke-offset-value" title="副字幕卡拉OK当前偏移毫秒数">0ms</span>
+          <button id="sub-karaoke-offset-reset-btn" class="tbtn" type="button" title="副字幕卡拉OK偏移一键归零（jpMediaSubKaraokeOffsetMs 置 0）">0ms 重置</button>
+          <!-- v1.7.4（Round 24 分工B）：副字幕卡拉OK可视化时序微调条（色块 = applySubKaraokeTimingOffset
+               偏移后的可视窗口 cue 区间；支持指针左右拖拽校准，与 #sub-karaoke-offset-input
+               双向实时同步并持久化 jpMediaSubKaraokeOffsetMs，拖拽灵敏度 10ms/px） -->
+          <div id="sub-karaoke-timeline-bar" class="sub-karaoke-timeline-bar" title="副字幕卡拉OK时序微调条：左右拖拽实时校准偏移（10ms/px，与滑块双向同步）" aria-label="副字幕卡拉OK时序微调条"></div>
+        </div>
+        <div class="ctrl-group">
+          <!-- v1.6.7：播放列表切集（Alt+P / Alt+N 快捷键） -->
+          <button id="btn-prev-track" class="tbtn" type="button" title="播放列表上一集 (Alt+P)">⏮ 上一集 (Alt+P)</button>
+          <button id="btn-next-track" class="tbtn" type="button" title="播放列表下一集 (Alt+N)">⏭ 下一集 (Alt+N)</button>
+        </div>
+      </div>
+      <!-- v1.7.4（Round 24 分工B）：A-B 选区音频波形可视化面板（Canvas 高精度峰值柱状图，
+           三色标线：原选区边界（青 #38bdf8 / 琥珀 #f59e0b）· snapAbSegmentToVoiceBounds
+           发声边界（绿 #34d399）· 60ms 安全余量渐变区；无解码缓冲时展示确定性提示文案） -->
+      <div id="ab-waveform-panel" class="ab-waveform-panel">
+        <canvas id="ab-waveform-canvas" width="600" height="88" aria-label="A-B 选区音频波形图" hidden></canvas>
+        <div class="ab-waveform-foot">
+          <button id="ab-waveform-toggle-btn" class="tbtn" type="button" title="展开/收起 A-B 选区波形可视化画布（解码音频就绪后绘制峰值柱状图与吸附标线）">📈 波形视图</button>
+          <span id="ab-waveform-meta" class="ab-waveform-meta">未解码——加载本地媒体后自动绘制波形</span>
+        </div>
+        <!-- v1.7.5（Round 25 分工B）：原声/跟读双轨波形半透明重叠比对画布
+             （computeShadowingWaveOverlay 归一化差分数据驱动：青色原声轨 +
+             琥珀色跟读轨同屏重叠，直观呈现发音停顿与长短音偏差） -->
+        <canvas id="ab-shadow-overlay-canvas" width="600" height="120" aria-label="原声与跟读双轨波形重叠比对图" class="hub-shadow-overlay-canvas" hidden></canvas>
+        <!-- v1.7.7（Round 27 分工B）：莫拉音调核可视化条（alignShadowMoraPitchContour +
+             evaluateMoraAccentKernel 数据驱动：逐拍假名 + 期望/实测高低 H/L + ┐ 音调核
+             （下がり目）标记 + 失配拍 .is-mora-mismatch 高亮；评分完成后自动展开） -->
+        <div id="shadow-mora-pitch-strip" class="shadow-mora-pitch-strip" aria-label="莫拉音调核可视化条：逐拍假名与期望/实测高低对比" hidden></div>
+        <!-- v1.7.8（Round 28 分工B）：多次跟读进步趋势微折线（buildShadowAttemptProgressModel
+             数据驱动：最近 5 次尝试 spark-dot 序列 + 顽固失配弱拍 .is-persistent-weak-mora 红标） -->
+        <div id="shadow-attempt-sparkline" class="shadow-attempt-sparkline" aria-label="多次跟读进步趋势微折线" hidden title="最近 5 次跟读进步趋势微折线（红标 = 顽固失配弱拍）"></div>
+      </div>
+      <div id="hint-strip">
+        双击/划选台词中的日文单词即可查词（与网页完全一致）；选中日文单词后按 <b>Alt+V</b> 或点
+        「截取当前句原声入库」即以该词收藏无损原声。本地 blob: 同源零 CORS，100% 无损。
+        支持 .lrc 歌词；播放进度断点自动记忆（jpMediaProgress），重开同名文件自动续听；
+        波形解码后可拖拽 <b>A/B 手柄</b> 微调复读区间，<b>Alt+1/2/3</b> 快速切换三舱；
+        <b>v1.6.7</b>：一次拖入/批量导入整季音视频+字幕自动配对成播放列表，
+        <b>Alt+N / Alt+P</b> 切集、自动连播与多集进度记忆（点「📃 播放列表」展开抽屉）。
+        <b>v1.6.8</b>：控制栏常驻<b>倍速胶囊</b>（0.5~2.0 六档）、「🎨 字幕样式」浮层实时微调字号/遮罩/边距，
+        播放列表支持 <b>↑/↓/拖拽排序</b> 与「🔗 重绑字幕」指派异名字幕；
+        <b>A-B 选区</b>可「💾 导出选区 WAV」或「★ 存为裸句听力卡」一键入库。
+        <b>v1.6.9</b>：「🎨 字幕样式」浮层新增<b>时间轴偏移</b>（−5.0s ~ +5.0s，步长 0.1s，一键归零）
+        修复外挂字幕漂移；「➕ 加载副字幕」实现<b>日文主字幕 + 中文副字幕双轨同屏</b>；
+        播放列表抽屉新增「🕘 最近播放」页签（10 条 LRU 记忆，含进度徽标）。
+        <b>v1.7.0</b>：影音舱接入<b>全键盘快捷键流</b>——<b>Space</b> 播放/暂停、
+        <b>A/B</b> AB 打点、<b>R</b> 重播当前句、<b>S</b> 双字幕互换、<b>[ / ]</b> 倍速微调
+        （0.5~2.0）、<b>←/→</b> 快退快进 5 秒，点「⌨️ 快捷键」或按 <b>Alt+?</b> 打开速查浮层；
+        「🎧 音轨」下拉支持多音轨视频切换<b>日文原声</b>（jpMediaPreferredAudioLang 偏好记忆），
+        ASS/SSA 字幕支持 <b>\an 九宫格定位</b>与 \pos 坐标解析。
+        <b>v1.7.1</b>：ASS 卡拉OK字幕<b>音节逐字高亮</b>（\k/\K/\kf/\ko 时间标签，已唱部分
+        金色填充渐进点亮）；「📥 保存当前 A-B 选区」累积复读选区收集册（最多 100 条），
+        「📦 导出 A-B 选区 (TSV)」一键导出 Anki 兼容 TSV / JSON；
+        「⌨️ 快捷键」浮层支持<b>自定义重映射</b>（jpMediaCustomShortcuts 持久化 +
+        ♻️ 一键恢复默认键位）。
+        <b>v1.7.2</b>：主/副<b>双轨卡拉OK同步逐字高亮</b>（副字幕 \k 音节青翠色 #38bdf8
+        渐进点亮 + jpMediaDualKaraokeEnabled 开关记忆）；「🎵 合成选区 WAV」将当前 A-B
+        选区合成为 16-bit PCM WAV（jp-ab-&lt;起ms&gt;-&lt;止ms&gt;.wav，与 Anki TSV
+        [sound:...] 音频引用联动）；「⌨️ 快捷键」浮层新增<b>配置包导入/导出</b>
+        （jp-media-shortcuts-v1 JSON，跨设备一键迁移键位）。
+        <b>v1.7.3</b>：「📦 打包媒体库 ZIP」将 A-B 收集册全部选区 WAV 切片 + 5 列 Anki
+        TSV（[sound:...] 引用）<b>一键打包为单个 jp-ab-collection.zip</b>；
+        「🎵 合成选区 WAV」接入<b>波形智能吸附</b>（短时能量探测首尾发声边界 +
+        paddingMs 安全余量，全静音/过段自动回退，避免切音截断）；「🎤 副卡拉OK偏移」
+        滑块（±5000ms 步长 100，jpMediaSubKaraokeOffsetMs 记忆）独立微调副字幕卡拉OK
+        渲染时钟，修正外挂双语副行字幕微小延迟。
+        <b>v1.7.4</b>：「📈 波形视图」面板将当前 A-B 选区前后 2 秒解码 PCM 绘制为高精度波形柱状图，青/琥珀标线示原选区、绿色标线示智能吸附发声边界、渐变区示 60ms 安全余量；「🎤 副卡拉OK偏移」下方新增可视化时序微调条，色块实时反映副字幕卡拉OK偏移后的 cue 区间，左右拖拽即校准（与滑块双向同步，jpMediaSubKaraokeOffsetMs 记忆）。
+        <b>v1.7.5</b>：「🎤 跟读录音 (Alt+M)」对齐 A-B 选区或当前句跟读录音，结束后自动以 <b>YIN 基频提取 + DTW 动态时间规整</b>与原声双轨对比评分（0~100 综合分与音高/节奏/音节命中分项，评分徽章实时回显）；
+        「📈 波形视图」面板新增<b>原声/跟读双轨半透明重叠比对画布</b>（青色原声轨 + 琥珀色跟读轨直观呈现停顿与长短音偏差）；副字幕卡拉OK时序条新增<b>双轨跟读进度光标</b>（青色播放 / 琥珀色跟读实时高亮当前音节区间）；
+        无麦克风权限或无头环境自动降级为注入测试样本 / 确定性模拟信号，端到端评分渲染绝不中断。
+        <b>v1.7.6</b>：「🎚️ 底噪校准」按钮采集 <b>200ms 环境静音</b>计算 RMS 底噪基线，动态修正
+        YIN 静音门限（钳制于 [0.004, 0.06] 安全区间），真实物理麦克风与复杂声学环境下跟读打分更稳；
+        导航栏新增<b>三舱同步状态胶囊</b>（已同步 / 同步中 / 离线待同步 / 同步冲突四态，
+        GET_SYNC_STATUS 实时刷新，消除多端同步盲操作）；影音舱<b>播放断点、A-B 复读收藏段、
+        最新跟读评分与底噪校准配置</b>纳入增量同步载荷（jp-media-sync-v1），支持多端续播。
+      </div>
+    </section>
+    <aside id="timeline-col">
+      <div id="timeline-head">📜 字幕时间轴</div>
+      <div id="subtitle-timeline-list"></div>
+    </aside>
+  </main>
+
+  <!-- v1.7.0：影音舱键盘快捷键速查浮层（「⌨️ 快捷键」按钮或 Alt+? 开关，Esc 关闭；
+       hidden 属性切换显隐，.hub-kbd-badge 按键徽标复用三舱公共样式）；
+       v1.7.1：新增 #media-shortcuts-custom-list 自定义重映射面板（按键捕获输入框 +
+       .hub-kbd-badge.is-customized 自定义键帽）与 #media-shortcuts-reset-btn 恢复默认，
+       自定义映射持久化至 chrome.storage.local 'jpMediaCustomShortcuts' -->
+  <div id="media-shortcuts-modal" class="media-shortcuts-modal" hidden>
+    <div class="media-shortcuts-card">
+      <div class="media-shortcuts-head">⌨️ 影音舱快捷键速查 <span class="media-shortcuts-close-hint">Alt+? 开关 · Esc 关闭</span></div>
+      <ul class="media-shortcuts-list">
+        <li><span class="hub-kbd-badge">Space</span><span class="media-shortcut-desc">播放 / 暂停</span></li>
+        <li><span class="hub-kbd-badge">A</span><span class="media-shortcut-desc">标记 A 点（AB 复读起点）</span></li>
+        <li><span class="hub-kbd-badge">B</span><span class="media-shortcut-desc">标记 B 点（AB 复读终点，≥0.3s 生效）</span></li>
+        <li><span class="hub-kbd-badge">R</span><span class="media-shortcut-desc">重播当前句</span></li>
+        <li><span class="hub-kbd-badge">S</span><span class="media-shortcut-desc">双字幕上下互换</span></li>
+        <li><span class="hub-kbd-badge">[</span><span class="hub-kbd-badge">]</span><span class="media-shortcut-desc">倍速微调 −0.1x / +0.1x（0.5 ~ 2.0）</span></li>
+        <li><span class="hub-kbd-badge">←</span><span class="hub-kbd-badge">→</span><span class="media-shortcut-desc">快退 / 快进 5 秒</span></li>
+        <li><span class="hub-kbd-badge">Alt+?</span><span class="media-shortcut-desc">开关本浮层</span></li>
+      </ul>
+      <!-- v1.7.1：快捷键自定义重映射面板（10 个标准动作，点击输入框后直接按下新按键；
+           冲突自动回退默认键位并提示，「♻️ 恢复默认键位」一键清空 jpMediaCustomShortcuts） -->
+      <div id="media-shortcuts-custom-list" class="media-shortcuts-custom-list" aria-label="快捷键自定义重映射"></div>
+      <div class="media-shortcuts-custom-foot">
+        <button id="media-shortcuts-reset-btn" class="tbtn" type="button" title="清空全部自定义键位（jpMediaCustomShortcuts 置空对象），恢复内置默认键位">♻️ 恢复默认键位</button>
+        <span class="media-shortcuts-custom-hint">点击输入框后直接按下新按键（Esc 取消）；冲突时保留排前的动作</span>
+      </div>
+      <!-- v1.7.2：快捷键配置方案导入/导出栏（jp-media-shortcuts-v1 JSON 配置包，跨设备迁移；
+           .hub-shortcut-profile-bar 为三舱通用布局样式，PDF/ePub 舱快捷键配置栏可复用） -->
+      <div class="media-shortcuts-profile-bar hub-shortcut-profile-bar">
+        <button id="media-shortcuts-export-btn" class="tbtn" type="button" title="将当前快捷键键位方案导出为 jp-media-shortcuts-v1 JSON 配置包文件（jp-media-shortcuts-profile.json）">⬆️ 导出配置</button>
+        <button id="media-shortcuts-import-btn" class="tbtn" type="button" title="从 JSON 配置包文件导入快捷键键位（Schema: jp-media-shortcuts-v1；非法包自动拒绝并保持当前键位）">⬇️ 导入配置</button>
+        <span class="hub-profile-hint">配置包 Schema: jp-media-shortcuts-v1</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- v1.6.7：多集播放列表抽屉（右侧滑出；批量导入/拖入自动配对音视频与字幕） -->
+  <aside id="playlist-drawer" class="playlist-drawer" aria-label="剧集/播客播放列表">
+    <div class="playlist-drawer-head">
+      <span class="playlist-drawer-title">🎬 剧集/播客播放列表</span>
+      <span class="playlist-drawer-actions">
+        <label class="playlist-autonext-label" title="当前集播放结束自动连播下一集">
+          <input type="checkbox" id="playlist-autonext-toggle" checked /> 连播
+        </label>
+        <button id="btn-clear-playlist" class="tbtn" type="button" title="清空播放列表（不影响当前播放）">🗑 清空</button>
+        <button id="btn-close-playlist" class="tbtn" type="button" title="收起播放列表">✕</button>
+      </span>
+    </div>
+    <!-- v1.6.9：抽屉页签切换（当前列表 / 最近播放 LRU 10 条） -->
+    <div class="playlist-tab-bar">
+      <button id="playlist-tab-current" class="playlist-tab hub-tab-pill active" type="button" title="当前播放列表">📃 当前列表</button>
+      <button id="playlist-tab-recent" class="playlist-tab hub-tab-pill" type="button" title="最近播放的本地媒体（最多 10 条）">🕘 最近播放</button>
+    </div>
+    <ul id="playlist-items" class="playlist-items"></ul>
+    <!-- v1.6.9：最近播放列表（jpMediaRecentHistory 持久化：文件名 + 进度徽标 + 日/译双字幕标记） -->
+    <ul id="recent-media-list" class="recent-media-list" hidden></ul>
+    <button id="clear-recent-media-btn" class="tbtn recent-clear-btn" type="button" title="清空最近播放历史（不影响播放列表与断点记忆）" hidden>🗑 清空历史</button>
+    <!-- v1.6.8：异名字幕手动重绑隐藏文件选择器（点条目「🔗 重绑字幕」触发） -->
+    <input type="file" id="rebind-subtitle-input" accept=".srt,.vtt,.ass,.lrc" hidden />
+    <div class="playlist-drawer-foot">拖入/批量导入整季音视频（MP4/MP3…）+ 字幕（SRT/VTT/ASS/LRC）自动配对；条目支持 ↑/↓/拖拽手动排序与「🔗 重绑字幕」指派异名字幕；Alt+N / Alt+P 快捷切集，≥95% 观看自动标记完播。</div>
+  </aside>
+
+  <!-- 取词气泡/收藏/朗读：与网页共用同一份 content.js（日文判定门照常生效） -->
+  <script src="../content/content-video.js"></script>
+  <script src="../content/content.js"></script>
+  <script src="./player.js"></script>
+</body>
+</html>

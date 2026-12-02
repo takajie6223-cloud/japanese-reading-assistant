@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<!-- 1.6.1 收尾打磨：
+     ① 「当前站点」行改为 状态点 + 主机名 + 「在本站启用/在本站停用」按钮（复刻右键菜单同款逻辑，弹窗内直接切换）；
+     ② 新增「今日进度」mini 条（新词 x/目标 · 复习 x）；
+     ③ 深链按钮：📖 打开生词本侧栏 / ✏ 题型练习（SW OPEN_SIDEPANEL 仅支持 review 意向，练习无直达键，受限见交付报告）；
+     ④ 补齐暗色模式变量翻转（此前 popup 无 prefers-color-scheme 适配）。 -->
+<head>
+  <meta charset="UTF-8" />
+  <title>日语划词翻译</title>
+  <style>
+    :root {
+      --bg: #f8f8fb;
+      --card: #ffffff;
+      --ink: #1c1b22;
+      --sub: #5c5c66;
+      --muted: #8a8a96;
+      --line: #e6e6ee;
+      --soft: #f3f3f8;
+      --accent: #4f46e5;
+      --accent-soft: #eef0ff;
+      --ok: #22a35c;
+    }
+    /* 1.6.1：暗色自适应——只翻转变量，组件样式共用 */
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #17171e;
+        --card: #20202a;
+        --ink: #e8e8f0;
+        --sub: #a8a8b8;
+        --muted: #7c7c8a;
+        --line: #33333f;
+        --soft: #262631;
+        --accent: #7c7cf0;
+        --accent-soft: #2c2c3a;
+        --ok: #4cd067;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 300px;
+      font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      font-size: 13px;
+    }
+    .box { padding: 14px; }
+    h1 {
+      margin: 0 0 2px;
+      font-size: 15px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .logo { color: var(--accent); font-weight: 700; }
+    .sub { margin: 0 0 12px; color: var(--muted); font-size: 11px; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .stat {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px;
+      text-align: center;
+    }
+    .stat b { display: block; font-size: 16px; }
+    .stat span { color: var(--muted); font-size: 11px; }
+
+    /* 1.6.1 今日进度 mini 条：一行文字 + 细进度条 */
+    .today {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 7px 10px 8px;
+      margin-bottom: 8px;
+    }
+    .today-line { font-size: 12px; color: var(--sub); }
+    .today-line b { color: var(--ink); font-weight: 600; }
+    .today-bar {
+      margin-top: 5px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--soft);
+      overflow: hidden;
+    }
+    .today-bar i {
+      display: block;
+      height: 100%;
+      width: 0;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 0.3s ease-out;
+    }
+
+    /* 1.6.1 当前站点行：状态点 + 主机名 + 状态文字 + 启用/停用按钮（替代旧复选开关） */
+    .siterow {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 7px 8px 7px 10px;
+      margin-bottom: 8px;
+    }
+    .site-info { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .site-dot {
+      flex: none;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .site-dot.on { background: var(--ok); }
+    .site-host {
+      font-size: 12.5px;
+      font-weight: 600;
+      max-width: 128px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .site-state { font-size: 11px; color: var(--muted); flex: none; }
+    .site-btn {
+      flex: none;
+      border: 1px solid var(--line);
+      background: var(--soft);
+      color: var(--ink);
+      border-radius: 7px;
+      padding: 5px 9px;
+      font-size: 11.5px;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .site-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+    .site-btn:disabled { opacity: 0.55; cursor: wait; }
+
+    .recent { margin: 0 0 10px; }
+    .recent h2 { font-size: 11px; color: var(--muted); margin: 0 0 4px; font-weight: 600; }
+    .recent ul { list-style: none; margin: 0; padding: 0; max-height: 132px; overflow: auto; }
+    .recent li {
+      display: flex; align-items: baseline; gap: 6px;
+      padding: 6px 8px; font-size: 12px; cursor: pointer;
+      background: var(--card); border: 1px solid var(--line); border-top: none;
+    }
+    .recent li:first-child { border-radius: 8px 8px 0 0; border-top: 1px solid var(--line); }
+    .recent li:last-child { border-radius: 0 0 8px 8px; }
+    .recent li:only-child { border-radius: 8px; }
+    .recent li:hover { background: var(--soft); }
+    .recent li b { font-weight: 600; white-space: nowrap; }
+    .recent li span {
+      color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .recent .empty { color: var(--muted); font-size: 12px; padding: 4px 0; cursor: default; background: none; border: none; }
+    .row { display: flex; flex-direction: column; gap: 6px; }
+    .row-label { margin: 10px 0 0; color: var(--muted); font-size: 11px; font-weight: 600; }
+    button {
+      border: 1px solid var(--line);
+      background: var(--card);
+      border-radius: 8px;
+      padding: 8px 10px;
+      cursor: pointer;
+      font-size: 12px;
+      color: var(--ink);
+      text-align: left;
+      font-family: inherit;
+    }
+    button:hover { background: var(--soft); }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      text-align: center;
+      font-weight: 600;
+    }
+    button.primary:hover { background: #4338ca; }
+    .hint {
+      margin: 12px 0 0;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.5;
+    }
+
+    /* v1.7.6（Round26 分工C）轻量同步感知提醒条 + 版本戳（亮/暗双主题走变量翻转） */
+    .popup-version-stamp {
+      display: inline-block;
+      margin-left: 4px;
+      padding: 0 7px;
+      font-size: 9.5px;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-radius: 999px;
+      vertical-align: middle;
+    }
+    .popup-sync-alert {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0 0 8px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 11px;
+      line-height: 1.5;
+      cursor: pointer;
+    }
+    .popup-sync-alert.hidden { display: none; }
+    .popup-sync-alert[data-tone="queued"] { background: #fff7e6; color: #9a6700; border: 1px solid #f0d9a8; }
+    .popup-sync-alert[data-tone="conflict"] { background: #fdecec; color: #c92a2a; border: 1px solid #f5c2c2; }
+    .popup-sync-alert-text { min-width: 0; overflow-wrap: anywhere; }
+    @media (prefers-color-scheme: dark) {
+      .popup-sync-alert[data-tone="queued"] { background: #3a2f14; color: #f0c674; border-color: #5a4a1e; }
+      .popup-sync-alert[data-tone="conflict"] { background: #3d1919; color: #ff8787; border-color: #5c2525; }
+    }
+    /* v1.7.7（Round27 分工C）今日个性化待复习与留存健康度微标（亮/暗双主题走变量翻转） */
+    .popup-fsrs-health-badge {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0 0 8px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 11px;
+      line-height: 1.5;
+      cursor: pointer;
+    }
+    .popup-fsrs-health-badge.hidden { display: none; }
+    .popup-fsrs-health-badge[data-band="excellent"] { background: #e6f7f0; color: #0c7a43; border: 1px solid #b7e4cf; }
+    .popup-fsrs-health-badge[data-band="healthy"] { background: #eef4ff; color: #1c64d9; border: 1px solid #c3d7f5; }
+    .popup-fsrs-health-badge[data-band="watch"] { background: #fff7e6; color: #9a6700; border: 1px solid #f0d9a8; }
+    .popup-fsrs-health-badge[data-band="critical"] { background: #fdecec; color: #c92a2a; border: 1px solid #f5c2c2; }
+    .popup-fsrs-health-text { min-width: 0; overflow-wrap: anywhere; }
+    @media (prefers-color-scheme: dark) {
+      .popup-fsrs-health-badge[data-band="excellent"] { background: #10261d; color: #63e6a9; border-color: #1d4a37; }
+      .popup-fsrs-health-badge[data-band="healthy"] { background: #14203d; color: #8ab4f8; border-color: #24365f; }
+      .popup-fsrs-health-badge[data-band="watch"] { background: #3a2f14; color: #f0c674; border-color: #5a4a1e; }
+      .popup-fsrs-health-badge[data-band="critical"] { background: #3d1919; color: #ff8787; border-color: #5c2525; }
+    }
+    /* v1.7.8（Round28 分工C）#popup-auto-sync-dot 周期自动同步与健康度状态点（亮/暗双主题走变量翻转） */
+    .popup-auto-sync-dot {
+      flex: none;
+      display: inline-block;
+      margin-left: 6px;
+      font-size: 11px;
+      line-height: 1;
+      color: var(--muted);
+      vertical-align: middle;
+      cursor: default;
+    }
+    .popup-auto-sync-dot[data-tone="ok"] { color: var(--ok); }
+    .popup-auto-sync-dot[data-tone="warn"] { color: #9a6700; }
+    .popup-auto-sync-dot[data-tone="err"] { color: #c92a2a; }
+    .popup-auto-sync-dot[data-tone="idle"] { color: var(--muted); }
+    .popup-auto-sync-dot[hidden] { display: none; }
+    @media (prefers-color-scheme: dark) {
+      .popup-auto-sync-dot[data-tone="warn"] { color: #f0c674; }
+      .popup-auto-sync-dot[data-tone="err"] { color: #ff8787; }
+    }
+    /* v1.8.0（Round30）顶部紧凑「🎙️ 直播实时字幕」主控台（亮/暗双主题走变量翻转） */
+    .popup-live-asr-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      background: linear-gradient(135deg, var(--accent-soft) 0%, var(--card) 100%);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 7px 9px;
+      margin: 0 0 8px;
+    }
+    .popup-live-asr-card[data-active="1"] {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent-soft);
+    }
+    .popup-live-asr-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .popup-live-asr-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .popup-live-asr-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 600;
+      background: var(--soft);
+      color: var(--sub);
+      border: 1px solid var(--line);
+    }
+    .popup-live-asr-badge[data-engine="mlx"] {
+      background: #e6fcf5;
+      color: #0ca678;
+      border-color: #96f2d1;
+    }
+    .popup-live-asr-badge[data-engine="soda"],
+    .popup-live-asr-badge[data-engine="soda-visible"] {
+      background: #e7f5ff;
+      color: #1971c2;
+      border-color: #a5d8ff;
+    }
+    .popup-live-asr-sub {
+      font-size: 10.5px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .popup-live-asr-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex: none;
+    }
+    .popup-live-asr-btn {
+      padding: 5px 9px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border-radius: 7px;
+      text-align: center;
+      white-space: nowrap;
+    }
+    .popup-live-asr-btn.is-on {
+      background: #fdecec;
+      border-color: #f5c2c2;
+      color: #c92a2a;
+    }
+    @media (prefers-color-scheme: dark) {
+      .popup-live-asr-badge[data-engine="mlx"] {
+        background: #102e24;
+        color: #63e6be;
+        border-color: #1f6f5c;
+      }
+      .popup-live-asr-badge[data-engine="soda"],
+      .popup-live-asr-badge[data-engine="soda-visible"] {
+        background: #142a42;
+        color: #74c0fc;
+        border-color: #28517a;
+      }
+      .popup-live-asr-btn.is-on {
+        background: #3d1919;
+        border-color: #5c2525;
+        color: #ff8787;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <!-- 历史演进注记保留：Round 28 · 收官打磨—FSRS 重拟合与性能预算 -->
+    <h1><span class="logo">あ</span> 日语划词翻译 <span class="popup-version-stamp" id="popup-version-stamp" title="插件主版本（Round 30 · 双引擎直播实时字幕与新闻深度精读）">v1.8.0</span></h1>
+    <p class="sub">划词查词 · Alt+J 收藏 · Alt+B 侧栏 · Alt+L 直播字幕</p>
+
+    <!-- v1.8.0（Round 30）顶部醒目紧凑「🎙️ 直播实时字幕」主控台：
+         开启时在 Popup 可见手势栈内同步执行 SpeechRecognition.available / install 预检，
+         再调 LIVE_ASR_START 传入活动 tabId；实时展示引擎状态徽标（MLX :8090 / 本地 SODA）。 -->
+    <div class="popup-live-asr-card" id="popup-live-asr-card" data-active="0">
+      <div class="popup-live-asr-info">
+        <div class="popup-live-asr-title">
+          <span>🎙️ 直播实时字幕</span>
+          <span class="popup-live-asr-badge" id="popup-live-asr-badge" data-engine="idle">MLX :8090</span>
+        </div>
+        <div class="popup-live-asr-sub" id="popup-live-asr-sub">无字幕直播双引擎转写（Alt+L）</div>
+      </div>
+      <div class="popup-live-asr-actions">
+        <button type="button" class="popup-live-asr-btn" id="popup-open-transcript" title="打开侧栏「📺 实时字幕与精听台词本」">📺</button>
+        <button type="button" class="popup-live-asr-btn primary" id="popup-live-asr-toggle" title="开启或关闭当前标签页直播实时语音识别（Alt+L）">开启</button>
+      </div>
+    </div>
+
+    <!-- v1.7.6（Round26 分工C）轻量同步感知提醒条（GET_SYNC_STATUS 消费端）：离线待同步 /
+         冲突待决两态显示，默认隐藏；点击整条跳转 Options 遥测/冲突面板。popup.js
+         refreshSyncAlert 渲染（init + storage.onChanged + online 恢复自动重查）。 -->
+    <div class="popup-sync-alert hidden" id="popup-sync-alert" data-tone="queued" role="status" title="点击打开设置页处理">
+      <span class="popup-sync-alert-text" id="popup-sync-alert-text"></span>
+    </div>
+
+    <!-- v1.7.7（Round27 分工C）今日个性化待复习与留存健康度微标（#popup-fsrs-health-badge）：
+         读 16 桶词条复习态 + Options 拟合结果 jpFsrsPersonalizationFit，展示今日待复习数 +
+         留存健康带（excellent/healthy/watch/critical）；popup.js refreshFsrsHealthBadge 渲染。 -->
+    <div class="popup-fsrs-health-badge hidden" id="popup-fsrs-health-badge" data-band="healthy" role="status" title="FSRS 个性化复习健康度（点击打开设置页查看个性化看板）">
+      <span class="popup-fsrs-health-text" id="popup-fsrs-health-text"></span>
+    </div>
+
+    <!-- v1.7.8（Round28 分工C）周期自动同步与健康度状态点（#popup-auto-sync-dot）：
+         读 jpSyncAutoScheduleConfig（storage.local）+ GET_SYNC_STATUS，自动对账启用时显示
+         同步健康态（ok/warn/err/idle 四态，默认隐藏不误报）；popup.js renderPopupAutoSyncDot 渲染。 -->
+    <span id="popup-auto-sync-dot" class="popup-auto-sync-dot" data-tone="idle" hidden>●</span>
+
+    <div class="stats">
+      <div class="stat"><b id="stat-total">–</b><span>全部</span></div>
+      <div class="stat"><b id="stat-due">–</b><span>待复习</span></div>
+      <div class="stat"><b id="stat-today">–</b><span>今日</span></div>
+    </div>
+
+    <!-- 1.6.1 今日进度 mini 条（GET_DAILY_STATS + jpSettings.dailyNew） -->
+    <div class="today" id="today-row">
+      <div class="today-line" id="today-text">今日进度加载中…</div>
+      <div class="today-bar" id="today-bar"><i id="today-fill"></i></div>
+    </div>
+
+    <!-- 1.6.1 当前站点行：主机名 + 状态 + 启用/停用按钮（弹窗内直接切换，无需去设置页） -->
+    <div class="siterow" id="siterow">
+      <div class="site-info">
+        <span class="site-dot" id="site-dot"></span>
+        <span class="site-host" id="site-name"></span>
+        <span class="site-state" id="site-state"></span>
+      </div>
+      <button class="site-btn" id="site-toggle-btn">在本站启用</button>
+    </div>
+
+    <div class="recent">
+      <h2>最近收藏</h2>
+      <ul id="recent-list"><li class="empty">加载中…</li></ul>
+    </div>
+
+    <div class="row">
+      <button class="primary" id="open-panel">📖 打开生词本侧栏</button>
+      <button id="btn-review">开始复习（Alt+N）</button>
+      <!-- 1.6.1 深链：✏ 题型练习（SW OPEN_SIDEPANEL 无 view/practice 意向参数，先打开侧栏再点「题型练习」） -->
+      <button id="btn-practice" title="打开侧栏后点「题型练习」进入四题型训练">✏ 题型练习</button>
+      <button id="open-options">生词本 / 设置</button>
+    </div>
+
+    <!-- 1.6.6 Round16（分工A 任务A5）：📚 本地学习中心快捷入口按钮群（三舱一键直达）。
+         #btn-open-local-media 与侧栏同款 ID 100% 兼容；打开后由三舱顶部的
+         universal-hub-nav 统一导航栏（分工 B 交付）互相切换。 -->
+    <p class="row-label">📚 本地学习中心</p>
+    <div class="row">
+      <button id="btn-open-local-media" title="本地音视频 / 播客沉浸学习器：拖入 MP4/WebM/MP3/M4A 与 SRT/VTT/LRC 字幕，零 CORS 无损录制原声切片，支持 A-B 波形微调与断点续听">🎬 影音与播客舱</button>
+      <button id="btn-pdf" title="本地日文 PDF 渲染器：拖入 PDF 即可划词翻译收藏生词">📄 PDF 沉浸阅读</button>
+      <button id="btn-epub" title="本地 ePub 电子书渲染器：拖入 EPUB 即可划词翻译收藏生词">📖 ePub 电子书舱</button>
+    </div>
+
+    <p class="hint">在日本网站划选日文词句即可弹出翻译，点 ★ 收藏进生词本；生词本内搜索中文可反查词典。本地 PDF/ePub 也可直接拖进对应阅读器页面。</p>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

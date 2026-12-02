@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<!-- 1.6.5 Round15 分工C：本地综合验收靶场（冻结协议 §4.3）。
+     完全离线可用的日语测试页，供 test/verify-browser.mjs 的 CDP E2E 断言使用：
+       1. #news-article     横排新闻正文（N5~N1 词汇 + 原因/条件/逆接从句 + 口语省略助词对话）
+       2. #vertical-novel   竖排青空文库风格段落（writing-mode: vertical-rl）
+       3. #anti-select-box  防划选对抗区（user-select:none + selectstart/copy 拦截计数）
+       4. #mock-video-section 内联 Mock <video> + 内嵌 SRT/VTT 字幕数据（无外网测视频适配
+          与 WebAudio 16-bit PCM WAV 切片）
+       5. #section-colloquial-dialog 纯假名口语对话区 + #sample-lrc-text 内嵌 LRC 歌词样本
+         （1.6.6 Round16 分工C：口语 JLPT 消歧雷达 unknownRate<15% 靶区 + LRC 解析样本）
+       6. #grammar-chunk-test-area 复合句型词块靶区（1.6.7 Round17 分工C）
+       7. #clause-tree-test-area 长难句主从从句嵌套树靶区（v1.6.8 Round18 分工C：
+          让步+原因+修饰+主句核心三层嵌套，buildSentenceClauseTree maxDepth≥2 断言）
+       8. #batch-article-shadowing-target 批量文章透视 + 句型保护区 + 第六口语题型靶区
+          （v1.6.9 Round19 分工C：からには/にほかならない/かもしれない 三连词块保护 +
+          多词段落 BATCH_LOOKUP_WORDS 直连 + shadowing_pronunciation 跟读闭环）
+       9. #round20-batch-save-audiotrack-target Round20 靶区（v1.7.0 分工C：N1/N2 词汇 +
+          复合句型，文章透视批量入库 BATCH_SAVE_WORDS 单事务与语法剖析真机验证）
+       10. #round21-decouple-karaoke-mistake-target Round21 靶区（v1.7.1 分工C：ASS 卡拉 OK
+          字幕测试行 + 错题二刷验证锚点 + 批量入库摘要回显锚点，第 ⑳ 段真机验证）
+       11. #round22-perf-dual-karaoke-mistake-export-target Round22 靶区（v1.7.2 分工C：
+          主副双轨卡拉 OK 测试台词 + 错题导出评测语料锚点，第 ㉑ 段真机验证）
+       12. #round23-zip-snap-options-svg-target Round23 靶区（v1.7.3 分工C：从句树矢量 SVG
+          导出评测语料 + 阅读舱错题联动/三舱快捷键配置包锚点 + Track A 错题治理 / Track B
+          ZIP 打包与卡拉OK偏移合流检测数据锚点，第 ㉒ 段真机验证）
+       13. #round24-fsrs-waveform-bubble-svg-target Round24 靶区（v1.7.4 分工C：划词气泡 FSRS
+          直透徽章与 1-4 快速复习锚点 + 长难句从句树 SVG 悬浮预览评测语料 + Track A FSRS
+          看板 / Track B 波形 Canvas 合流检测数据锚点，第 ㉓ 段真机验证）
+       14. #round25-shadowing-score-overlay-target Round25 靶区（v1.7.5 分工C：侧栏第六题型
+          自动评分面板冻结 ID 锚点 + 推荐档位阈值语料（85/70/50）+ PDF/ePub 从句树浮层一键
+          跟读冻结 ID 锚点 + Track B 影音舱跟读双轨 / Track A SW 瘦身与白名单合流检测锚点，
+          第 ㉔ 段真机验证）
+       15. #round26-sync-robustness-target Round26 靶区（v1.7.6 分工C：同步遥测诊断面板与
+          冲突解决抽屉冻结 ID 锚点（#sync-telemetry-panel / #sync-manual-retry-btn /
+          #sync-conflict-modal 三裁决按钮）+ 侧栏/Popup/练习同步感知联动冻结 ID 锚点
+          （#sp-sync-alert-banner / #popup-sync-alert / #practice-sync-queue-badge）+
+          Track A 同步四端点（GET_SYNC_STATUS / TRIGGER_SYNC_RETRY / RESOLVE_SYNC_CONFLICT /
+          GET_SYNC_TELEMETRY）与 SW 行数 / 版本 1.7.6 合流检测锚点 + study.js Round26
+          双纯函数（buildSyncConflictViewModel / summarizeSyncTelemetryMetrics）契约锚点 +
+          requireRound26Snapshots 交付门禁锚点 + Track B 底噪校准/三舱同步胶囊合流检测锚点，
+          第 ㉕ 段真机验证）
+       16. #round27-midstage-deepening-target Round27 靶区（v1.7.7 分工C：中段深化——HLC 同步
+          合并 / 本地 WebDAV 弱网 fixture / 莫拉音调核与底噪档案 / FSRS 个性化拟合与留存曲线 /
+          错题跟读转卡 / 三端 v1.7.7 版本戳 / E2E 转义守卫与端口 9427 终验锚点
+          （data-r27-hlc-sync / data-r27-mora-kernel / data-r27-fsrs-personalization /
+          data-r27-eval-guard 四组），第 ㉖ 段真机验证）
+       17. #round28-polish-and-perf-target Round28 靶区（v1.7.8 分工C：收官打磨——周期自动同步
+          闹钟对账 / 连读音变与跟读趋势微折线 / FSRS 自动重拟合守卫与跨端日志合并 / UI 渲染
+          性能预算 / 四端 v1.7.8 版本戳 / probeSeq 回执对账与端口 9428 终验锚点
+          （data-r28-sync-alarm / data-r28-sandhi-sparkline / data-r28-fsrs-refit /
+          data-r28-perf-budget 四组），第 ㉗ 段真机验证）
+     注意：本文件不得引用任何外网资源（零外链、零 CDN）。 -->
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>オフラインE2E検証ページ（日本語総合）</title>
+  <style>
+    body { font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif; margin: 24px; color: #1c1b22; }
+    section { margin: 24px 0; padding: 12px 16px; border: 1px solid #e6e6ee; border-radius: 8px; }
+    h2 { font-size: 16px; margin: 4px 0 10px; }
+    #news-article p { line-height: 1.9; font-size: 15px; max-width: 720px; }
+    #vertical-novel {
+      writing-mode: vertical-rl;
+      block-size: 300px;
+      inline-size: 420px;
+      max-block-size: 340px;
+      padding: 12px;
+      background: #f7f5ef;
+    }
+    #vertical-novel p { line-height: 2; letter-spacing: 2px; font-size: 15px; }
+    #anti-select-box {
+      user-select: none;
+      -webkit-user-select: none;
+      background: #fdf1f1;
+      border: 1px solid #f3c1c1;
+    }
+    #mock-video-section video { background: #000; max-width: 480px; }
+    .fixture-note { color: #8a8a96; font-size: 12px; }
+    /* v1.7.1（Round21 分工C）第 10 靶区：卡拉 OK 音节包裹与已唱高亮（口径同影音舱
+       .karaoke-syllable / .is-sung 契约类名，本地样式零外链） */
+    #round21-karaoke-line { font-size: 20px; font-weight: 700; letter-spacing: 1px; }
+    #round21-karaoke-syllables { margin: 8px 0; font-size: 20px; font-weight: 700; }
+    .karaoke-syllable {
+      color: #64748b;
+      transition: color 0.2s ease, background 0.2s ease;
+      border-radius: 3px;
+    }
+    .karaoke-syllable.is-sung { color: #e8590c; background: rgba(232, 89, 12, 0.08); }
+    #round21-mistake-anchors span {
+      display: inline-block;
+      margin: 2px 8px 2px 0;
+      padding: 2px 8px;
+      font-size: 12px;
+      background: #fff0f6;
+      border: 1px solid #fcc2d7;
+      border-radius: 999px;
+    }
+    #round21-batch-summary-anchor {
+      margin: 6px 0 0;
+      padding: 6px 12px;
+      font-size: 12px;
+      color: #5f6470;
+      border: 1px dashed #d0d0dc;
+      border-radius: 8px;
+    }
+    #round21-batch-summary-anchor[data-has-summary="1"] { color: #2b8a3e; border: 1px solid #b2f2bb; background: #ebfbee; }
+    /* v1.7.2（Round22 分工C）第 11 靶区：双轨卡拉 OK 音节包裹与副字幕已唱高亮
+       （口径同影音舱 .karaoke-syllable-sub / .is-sung 契约类名，本地样式零外链） */
+    #round22-dual-karaoke-line, #round22-dual-karaoke-sub-line { font-size: 20px; font-weight: 700; letter-spacing: 1px; }
+    #round22-dual-karaoke-syllables { margin: 8px 0; font-size: 20px; font-weight: 700; }
+    .karaoke-syllable-sub { color: #64748b; transition: color 0.2s ease; border-radius: 3px; }
+    .karaoke-syllable-sub.is-sung { color: #38bdf8; }
+    #round22-mistake-export-anchors span {
+      display: inline-block;
+      margin: 2px 8px 2px 0;
+      padding: 2px 8px;
+      font-size: 12px;
+      background: #fff0f6;
+      border: 1px solid #fcc2d7;
+      border-radius: 999px;
+    }
+    /* v1.7.3（Round23 分工C）第 12 靶区：从句树 SVG 导出评测行 + 错题联动 / 快捷键配置锚点
+       （本地样式零外链；.round23-svg-dim 徽标为尺寸口径提示条） */
+    #round23-syntax-tree-line { font-size: 16px; line-height: 1.9; font-weight: 700; }
+    #round23-svg-dimensions-anchor {
+      display: inline-block;
+      margin: 6px 0;
+      padding: 3px 10px;
+      font-size: 12px;
+      color: #364fc7;
+      background: #edf2ff;
+      border: 1px solid #bac8ff;
+      border-radius: 999px;
+    }
+    #round23-mistake-toggle-anchors span, #round23-shortcut-profile-anchors span {
+      display: inline-block;
+      margin: 2px 8px 2px 0;
+      padding: 2px 8px;
+      font-size: 12px;
+      background: #fff9db;
+      border: 1px solid #ffe066;
+      border-radius: 999px;
+    }
+    /* v1.7.4（Round24 分工C）第 13 靶区：气泡 FSRS 直透 / 从句树 SVG 悬浮预览 / Track A·B 合流检测锚点
+       （本地样式零外链；各 anchor 徽标为数据口径提示条） */
+    #round24-syntax-preview-line { font-size: 16px; line-height: 1.9; font-weight: 700; }
+    #round24-syntax-preview-anchor, #round24-waveform-anchor, #round24-options-anchor {
+      display: inline-block;
+      margin: 6px 8px 2px 0;
+      padding: 3px 10px;
+      font-size: 12px;
+      color: #0b7285;
+      background: #e3fafc;
+      border: 1px solid #99e9f2;
+      border-radius: 999px;
+    }
+    #round24-fsrs-badge-anchor {
+      display: inline-block;
+      margin: 6px 8px 2px 0;
+      padding: 3px 10px;
+      font-size: 12px;
+      color: #2b6e3f;
+      background: #ebfbee;
+      border: 1px solid #b2f2bb;
+      border-radius: 999px;
+    }
+    #round24-fsrs-rate-anchors span {
+      display: inline-block;
+      margin: 2px 8px 2px 0;
+      padding: 2px 8px;
+      font-size: 12px;
+      background: #fff4e6;
+      border: 1px solid #ffd8a8;
+      border-radius: 999px;
+    }
+  </style>
+</head>
+<body>
+  <h1>オフラインE2E検証ページ（ローカル静的ターゲット）</h1>
+  <p class="fixture-note">このページは test/verify-browser.mjs（CDP E2E）専用のローカルfixturesです。外部ネットワークに一切依存しません。</p>
+
+  <!-- 1. 横排新闻文章区：N5~N1 词汇 + 复合长句（原因/条件/逆接从句） -->
+  <section id="news-article">
+    <h2>経済ニュース（横書き・N5〜N1）</h2>
+    <p id="jp-para-1">為替が急に上がったので、輸入企業の利益が減った。政府は金利を上げれば、市場は落ち着くと考えている。速い対応が求められている。</p>
+    <p id="jp-para-2">安くても品質が良いので、この店は有名になった。朝早く行かなければ、列が長くなるだろう。雨でも、客はたくさん来る。</p>
+    <p id="jp-dialog">店員：「これ、食べる？」客：「私、明日学校行くよ。宿題やった？」友達：「映画見ない？」</p>
+  </section>
+
+  <!-- 2. 竖排小说阅读区 -->
+  <section id="vertical-novel">
+    <h2 style="writing-mode: horizontal-tb">縦書き小説（青空文庫風）</h2>
+    <p id="vertical-para">吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。</p>
+  </section>
+
+  <!-- 3. 防划选对抗区：三层破除能力验证 -->
+  <section id="anti-select-box">
+    <h2>コピー禁止エリア（防划选对抗）</h2>
+    <p id="anti-para">この文章はコピー禁止です。ダブルクリックしても翻訳できるはずです。選択も複製も妨げられます。</p>
+  </section>
+
+  <!-- 4. 内联 Mock 视频与字幕区 -->
+  <section id="mock-video-section">
+    <h2>モック動画（ローカル字幕データ）</h2>
+    <video id="e2e-video" width="480" height="270" controls playsinline muted preload="metadata"></video>
+    <p class="fixture-note">動画ファイルは埋め込まない（オフラインのため）。字幕データと WebAudio 16-bit PCM WAV 切片検証用の純データのみ提供する。</p>
+  </section>
+
+  <!-- 5. 纯假名口语对话区（1.6.6 Round16 分工C：内建口语词典 JLPT 即时定级靶区）。
+       会话刻意用顿号/句号分词、全篇纯假名（分词器无 JLPT 标签）——
+       resolveColloquialJlptLevel 消歧后 unknownRate 需 < 0.15、colloquialResolvedCount > 0 -->
+  <section id="section-colloquial-dialog">
+    <h2>ぶっちゃけ雑談（純仮名コソーダシ会話）</h2>
+    <p id="colloq-dialog-para">これ、たべた？　ううん、まだ。たべてないよ。やっぱり、いっしょに、たべようかな！めっちゃ、おいしそうだったね。</p>
+    <p class="fixture-note">上記の会話はほぼ純仮名口語（辞書 JLPT タグなし）。内蔵口語辞書による即時等級付けで unknownRate 15% 未満を検証する。</p>
+    <p id="sample-lrc-text" class="fixture-note">[ti:E2E検証曲][ar:CDPテスト][offset:0]
+[00:01.00]これがはじまり
+[00:04.00][00:07.50]だいすき
+[01:02.300]ラララ まだみぬふり</p>
+  </section>
+
+  <!-- 6. 复合句型词块靶区（1.6.7 Round17 分工C）：三句覆盖 N2 句型 に違いない /
+       わけにはいかない / てたまらない——划词逐词对照需整块识别为 .jpt-grammar-chunk，
+       analyzeArticleGrammarBreakdown 需命中 ≥3 处复合句型 -->
+  <section id="grammar-chunk-test-area">
+    <h2>複合文型チャンク検証区（N2）</h2>
+    <p id="grammar-chunk-test-paragraph">彼は犯人に違いない。今さら諦めるわけにはいかない。合格できて嬉しくてたまらない。</p>
+    <p class="fixture-note">上記の 3 文は JLPT N2 複合文型（に違いない／わけにはいかない／てたまらない）を含む。分割トークンは Grammar Chunking で一塊の文型トークンに融合される。</p>
+  </section>
+
+  <!-- 7. 长难句主从从句嵌套树靶区（v1.6.8 Round18 分工C）：让步（にもかかわらず）+ 原因（から）
+       + 定语修饰（前に）+ 主句核心（にほかならない 收尾）四段三层嵌套长难句——
+       划词句法剖析需生成 maxDepth≥2 的 buildSentenceClauseTree 树并渲染 .jpt-clause-tree -->
+      <!-- 7. 长难句主从从句嵌套树靶区（v1.6.8 Round18 分工C）：让步（にもかかわらず）+ 原因（から）
+           + 定语修饰（前に）+ 主句核心（にほかならない 收尾）四段三层嵌套长难句——
+           划词句法剖析需生成 maxDepth≥2 的 buildSentenceClauseTree 树并渲染 .jpt-clause-tree。
+           注意：靶区注释一律用中文，避免新增日文词拖慢 ANALYZE 词典冷加载（E2E 每次全冷启动） -->
+      <section id="clause-tree-test-area">
+        <h2>長難句従属節ツリー検証区（三層入れ子）</h2>
+        <p id="clause-tree-test-paragraph">雨が激しく降っていたにもかかわらず、電車が止まる前に駅へ走ったから、大事な会議に間に合うにほかならない。</p>
+        <p class="fixture-note">这句长难句含三层嵌套结构：让步从句（にもかかわらず）→ 原因从句（から）→ 连体修饰从句（前に）→ 主句核心（にほかならない 收尾）。Sentence Clause Tree 可视化主句骨架与从句层级。</p>
+      </section>
+
+  <!-- 8. 批量文章透视 + 词块保护 + 第六口语题型靶区（v1.6.9 Round19 分工C，冻结协议 §2.4）：
+       主靶句三连复合句型（からには / にほかならない / かもしれない）——scanProtectedClauseBoundaries
+       需豁免句型词块内部的假性边界（なら/から/かも）不误切，仅 すれば 等真实连接标志切分；
+       多词段落供 BATCH_LOOKUP_WORDS 批量文章透视（分片合并读取）与第六题型 shadowing_pronunciation -->
+  <section id="batch-article-shadowing-target">
+    <h2>バッチ・文型保護・シャドーイング検証区（Round19）</h2>
+    <p id="batch-shadowing-sentence">努力したからには合格するにほかならないが、油断すれば失敗するかもしれない。</p>
+    <p id="batch-article-paragraph">政府は金利を上げれば、市場は落ち着くと考えている。為替が急に上がったので、輸入企業の利益が減った。安くても品質が良いので、この店は有名になった。</p>
+    <p class="fixture-note">主靶句含三个 N1/N2/N4 复合句型（からには・にほかならない・かもしれない）：Sentence Chunk Protection 不得在句型内部误切；下方多词段落用于 Article Radar 批量查词直连与强化练习第六题型原声跟读闭环。</p>
+  </section>
+
+  <!-- 9. Round20（v1.7.0 分工C）批量入库 + 多音轨 + 口语键盘流靶区（冻结协议 §2.5）：
+       内含典型 N1/N2 词汇与复合语法句，供文章透视批量透视入库（BATCH_SAVE_WORDS 单事务）
+       与语法剖析验证； Track B 合流后影音舱多音轨/快捷键浮层真机挂载亦在此靶区校验 -->
+  <section id="round20-batch-save-audiotrack-target">
+    <h2>ラウンド20検証区（バッチ保存・複合文型）</h2>
+    <p id="round20-batch-save-paragraph">彼の実力は本物にほかならない。妥协するわけにはいかない状況で、着実に成果を積み上げている。為替と金利の動向を見極めるには、慎重な姿勢が求められる。</p>
+    <p class="fixture-note">主靶句含 N1/N2 复合句型（にほかならない・わけにはいかない）与 N1/N2 词汇（為替・金利・見極める・慎重）：Article Radar 批量透视入库（BATCH_SAVE_WORDS 单事务 16 桶归并）与逐词对照语法剖析的真机靶区。</p>
+  </section>
+
+  <!-- 10. Round21（v1.7.1 分工C）SW 解耦 / ASS 卡拉 OK / 错题二刷 / 批量摘要回显靶区（冻结协议 §2.5）：
+       卡拉 OK 字幕测试行 data-karaoke-source 含 {\an8\k20} 复合标签与 \k 时间标签三连（厘秒），
+       供 Track B parseAssKaraokeTags 真机直测与音节包裹渲染；错题二刷锚点（错词条 + 队列 +
+       ↻ 仅二刷今日错题）与 jpBatchSaveLastSummary 回显锚点供侧栏错题本/摘要回显闭环验证。
+       注意：靶区注释一律用中文，避免新增日文词拖慢 ANALYZE 词典冷加载 -->
+  <section id="round21-decouple-karaoke-mistake-target">
+    <h2>ラウンド21検証区（カラオケ・ミス帳・バッチサマリ）</h2>
+    <p id="round21-karaoke-line" data-karaoke-source="{\an8\k20}必ず{\k30}合格する{\k25}と決めた">必ず合格すると決めた</p>
+    <div id="round21-karaoke-syllables" class="round21-karaoke-syllables" aria-live="off"></div>
+    <div id="round21-mistake-anchors" data-mistake-anchor="1">
+      <span id="round21-mistake-entry-anchor" data-word="透視錯題語" data-wrong-count="2" data-jlpt="N1">错题样例：透視錯題語 ×2</span>
+      <span id="round21-mistake-queue-anchor" data-queue-anchor="1">二刷队列锚点</span>
+      <button type="button" id="round21-mistake-retry-anchor-btn">↻ 仅二刷今日错题</button>
+    </div>
+    <div id="round21-batch-summary-anchor" data-batch-summary-anchor="1" data-has-summary="0">上次批量入库：暂无记录</div>
+    <p class="fixture-note">卡拉 OK 测试行含 ASS 复合定位标签（\an8）与三段 \k 音节标签（20/30/25 厘秒 → 总时长 750ms）：parseAssKaraokeTags 解析后 cleanText 应为「必ず合格すると決めた」、音节 3 段。错题二刷锚点验证 collectPracticeMistakeEntries 归并 / buildMistakeReviewQueue 生成 / #practice-retry-mistakes-btn 同文案按钮；批量摘要锚点验证 hydrateRadarLastBatchSummary 8 字段快照回显格式。</p>
+  </section>
+
+  <!-- 11. Round22（v1.7.2 分工C）SW 遥测 / 双轨卡拉 OK / 错题导出靶区（冻结协议 §2.5）：
+       主副双轨卡拉 OK 测试台词（data-karaoke-source 主轨日文 \\k 三连 + data-karaoke-sub-source
+       副轨中文 \\k 三连）供 Track B findActiveKaraokeSyllableIndex 二分定位与双轨同步高亮真机
+       直测；错题导出评测语料（错词条锚点带 wrongCount/firstWrongAt + 📤 导出锚点按钮 + 状态
+       回显锚点）供 exportMistakeLogPayload / computeMistakePriorityScore / FSRS 加权二刷与
+       #practice-export-mistakes-btn 导出闭环真机验证；GET_SW_PERF_METRICS（Track A 合流检测）
+       由 sidepanel 页面上下文直发。注意：靶区注释一律用中文，避免新增日文词拖慢 ANALYZE
+       词典冷加载（E2E 每次全冷启动） -->
+  <section id="round22-perf-dual-karaoke-mistake-export-target">
+    <h2>ラウンド22検証区（デュアルカラオケ・ミス帳エクスポート）</h2>
+    <p id="round22-dual-karaoke-line" data-karaoke-source="{\an8\k15}がんばれ{\k20}勝つぞ{\k10}栄光ある勝利">がんばれ勝つぞ栄光ある勝利</p>
+    <p id="round22-dual-karaoke-sub-line" data-karaoke-sub-source="{\an2\k15}加油{\k20}要赢{\k10}荣耀的胜利">荣耀的胜利</p>
+    <div id="round22-dual-karaoke-syllables" class="round22-dual-karaoke-syllables" aria-live="off"></div>
+    <div id="round22-mistake-export-anchors" data-mistake-export-anchor="1">
+      <span id="round22-mistake-export-entry-anchor" data-word="錯題輸出語" data-wrong-count="3" data-first-wrong-at="1763097600000" data-stability="0.5">错题导出样例：錯題輸出語 ×3（FSRS 稳定度 0.5）</span>
+      <button type="button" id="round22-mistake-export-anchor-btn">📤 导出错题（TSV）</button>
+      <span id="round22-mistake-export-status-anchor" data-export-status-anchor="1">尚未导出错题本</span>
+    </div>
+    <p class="fixture-note">主轨卡拉 OK 测试行含 ASS 复合定位标签（\an8）与三段 \k 音节标签（15/20/10 厘秒 → 总时长 450ms）：findActiveKaraokeSyllableIndex 在 elapsedMs=160 时应命中 activeIndex=1 / sungCount=2（elapsedMs=460 超尾 → activeIndex=2 / sungCount=3）；副轨 data-karaoke-sub-source 供双轨同步高亮校验。错题导出锚点组验证 computeMistakePriorityScore 加权、exportMistakeLogPayload TSV/CSV 生成与 #practice-export-mistakes-btn 导出闭环（摘要落盘 jpMistakeLastExportSummary）。</p>
+  </section>
+
+  <!-- 12. Round23（v1.7.3 分工C）SVG 导出 / 阅读舱联动 / 三舱快捷键配置 / A·B 合流检测靶区（冻结协议 §2.4/§4.3）：
+       从句树 SVG 导出评测行（data-syntax-tree-source 三层嵌套长难句，与第 7 靶区同源句式）+
+       尺寸锚点（data-svg-min-width/data-svg-min-height 契约钳制下限）；错题联动锚点组（错词条 +
+       ⚖️ 加入/移出锚点按钮 + 状态回显锚点）供 PDF/ePub 舱 toggleMistakeLogEntry 闭环真机验证；
+       快捷键配置锚点（jp-media-shortcuts-v1 Schema）供三舱配置包导入导出检测；Track A 错题治理
+       与 Track B ZIP 打包/卡拉OK偏移控件由第 ㉒ 段分别打开 options.html / player.html 真机检测。
+       注意：靶区注释一律用中文，避免新增日文词拖慢 ANALYZE 词典冷加载（E2E 每次全冷启动） -->
+  <section id="round23-zip-snap-options-svg-target">
+    <h2>ラウンド23検証区（SVGエクスポート・ミス帳連携・ショートカット共有）</h2>
+    <p id="round23-syntax-tree-line" data-syntax-tree-source="雨が激しく降っていたにもかかわらず、電車が止まる前に駅へ走ったから、大事な会議に間に合うにほかならない。">雨が激しく降っていたにもかかわらず、電車が止まる前に駅へ走ったから、大事な会議に間に合うにほかならない。</p>
+    <span id="round23-svg-dimensions-anchor" data-svg-min-width="320" data-svg-min-height="120" data-svg-theme-dark="1" data-svg-theme-light="1" data-svg-file-name="从句树语法卡片.svg">SVG 卡片尺寸契约：width ≥ 320 / height ≥ 120 · 暗/亮双主题</span>
+    <div id="round23-mistake-toggle-anchors" data-mistake-toggle-anchor="1">
+      <span id="round23-mistake-entry-anchor" data-word="閲読錯題語" data-wrong-count="1" data-meaning="阅读错题联动样例词">错题联动样例：閲読錯題語</span>
+      <button type="button" id="round23-mistake-toggle-anchor-btn">⚖️ 加入/移出错题本</button>
+      <span id="round23-mistake-status-anchor" data-mistake-status-anchor="1">未在册</span>
+    </div>
+    <div id="round23-shortcut-profile-anchors" data-shortcut-profile-anchor="1" data-shortcut-schema="jp-media-shortcuts-v1" data-shortcut-storage-key="jpMediaCustomShortcuts">
+      <span id="round23-shortcuts-schema-anchor" data-schema-anchor="1">三舱快捷键配置包 Schema：jp-media-shortcuts-v1</span>
+      <span id="round23-shortcuts-profile-status-anchor" data-profile-status-anchor="1">尚未导出配置包</span>
+    </div>
+    <p class="fixture-note">从句树 SVG 导出评测行经 buildSentenceClauseTree 建树（≥2 从句）后由 exportSyntaxTreeSvgMarkup 输出自包含纯矢量 SVG（xmlns + viewBox + XML 实体转义 + 暗/亮双主题，尺寸钳制 width≥320/height≥120）；错题联动锚点组验证 PDF/ePub 舱 toggleMistakeLogEntry 一键加入/移出 jpPracticeMistakeLog 与 #pdf-mistake-status / #epub-mistake-status 回显；快捷键配置锚点验证三舱 jpMediaCustomShortcuts 配置包互通（Schema jp-media-shortcuts-v1）。</p>
+  </section>
+
+  <!-- 13. Round24（v1.7.4 分工C）气泡 FSRS 直透 / 从句树 SVG 悬浮预览 / A·B 合流检测靶区（冻结协议 §2.4）：
+       FSRS 徽章锚点（data-fsrs-* 语料：S=12.5 天、3 天前复习 → R=(1+(19/81)·3/12.5)^-0.5≈0.973 →
+       fresh 徽章语料；徽章/按钮组冻结选择器 .jp-bubble-fsrs-badge / .jp-bubble-fsrs-actions /
+       .jp-bubble-fsrs-rate-btn[data-rating]）+ 错题语料锚点（wrongCount=2、stability=0.8）供
+       content.js 气泡直透与 1-4 快速复习（UPDATE_VOCAB patch.fsrs.{s,d} + 错题 again 累加/
+       good·easy 消解）真机验证；从句树 SVG 悬浮预览评测行（data-syntax-preview-source 长难句，
+       にもかかわらず/ほうがいい 双从句标志）与双舱浮层/按钮/host/导出冻结 ID 锚点；
+       Track A FSRS 看板与 Track B 波形 Canvas/卡拉OK时序条由第 ㉓ 段分别打开 options.html /
+       player.html 按本区 data-*-id 锚点做合流检测。
+       注意：靶区注释一律用中文，避免新增日文词拖慢 ANALYZE 词典冷加载（E2E 每次全冷启动） -->
+  <section id="round24-fsrs-waveform-bubble-svg-target">
+    <h2>ラウンド24検証区（FSRSバッジ・シンタックスプレビュー・合流检测）</h2>
+    <span id="round24-fsrs-badge-anchor" data-word="複習透視語" data-fsrs-stability="12.5" data-fsrs-difficulty="5.2" data-fsrs-last-review-days-ago="3" data-fsrs-expected-tone="fresh" data-fsrs-bubble-selector=".jp-bubble-fsrs-badge" data-fsrs-actions-selector=".jp-bubble-fsrs-actions" data-fsrs-rate-selector=".jp-bubble-fsrs-rate-btn">气泡 FSRS 直透徽章语料：<span id="round24-fsrs-badge-word" data-badge-word="1">複習透視語</span>（S=12.5 天 · 3 天前复习 → fresh）</span>
+    <div id="round24-fsrs-rate-anchors" data-fsrs-rate-anchor="1">
+      <span data-rating="1" data-rating-name="忘" data-rating-semantics="again-accumulate">1=忘（Again · 错题累加）</span>
+      <span data-rating="2" data-rating-name="难" data-rating-semantics="hard-noop">2=难（Hard · 错题不变）</span>
+      <span data-rating="3" data-rating-name="良" data-rating-semantics="good-resolve">3=良（Good · 错题消解）</span>
+      <span data-rating="4" data-rating-name="易" data-rating-semantics="easy-resolve">4=易（Easy · 错题消解）</span>
+    </div>
+    <span id="round24-fsrs-mistake-anchor" data-word="複習透視語" data-wrong-count="2" data-stability="0.8" data-mistake-log-key="jpPracticeMistakeLog" data-vocab-update-type="UPDATE_VOCAB">错题/分桶写回语料：複習透視語（在册 ×2 · UPDATE_VOCAB patch.fsrs）· <span id="round24-fsrs-mistake-word" data-mistake-word="1">誤答検証語</span>（仅错题在册 → again 累加靶词）· <span id="round24-fsrs-untracked-word" data-untracked-word="1">詞未収録語</span>（未 tracked → 徽章留空靶词）</span>
+    <p id="round24-syntax-preview-line" data-syntax-preview-source="雨が降らなくなったにもかかわらず、出かける前に傘を持って行ったほうがいいに決まっている。">雨が降らなくなったにもかかわらず、出かける前に傘を持って行ったほうがいいに決まっている。</p>
+    <span id="round24-syntax-preview-anchor" data-preview-min-clauses="2" data-svg-file-name="从句树语法卡片.svg" data-preview-theme-dark="1" data-preview-theme-light="1" data-pdf-btn-id="pdf-syntax-preview-btn" data-pdf-popover-id="pdf-syntax-preview-popover" data-pdf-host-id="pdf-syntax-preview-svg-host" data-pdf-export-id="pdf-syntax-export-svg-btn" data-epub-btn-id="epub-syntax-preview-btn" data-epub-popover-id="epub-syntax-preview-popover" data-epub-host-id="epub-syntax-preview-svg-host" data-epub-export-id="epub-syntax-export-svg-btn">阅读舱从句树 SVG 悬浮预览冻结 ID：#pdf-syntax-* / #epub-syntax-*（popover + svg-host + export-btn）</span>
+    <span id="round24-waveform-anchor" data-waveform-buckets="120" data-waveform-buckets-min="16" data-waveform-buckets-max="480" data-waveform-panel-id="ab-waveform-panel" data-waveform-canvas-id="ab-waveform-canvas" data-waveform-toggle-id="ab-waveform-toggle-btn" data-waveform-meta-id="ab-waveform-meta" data-karaoke-bar-id="sub-karaoke-timeline-bar" data-karaoke-offset-input-id="sub-karaoke-offset-input">影音舱波形 Canvas / 卡拉OK时序条合流检测：#ab-waveform-panel / #ab-waveform-canvas / #sub-karaoke-timeline-bar</span>
+    <span id="round24-options-anchor" data-options-section-id="fsrs-scheduler-section" data-options-refresh-btn-id="fsrs-scheduler-refresh-btn" data-options-summary-id="fsrs-scheduler-metrics-summary" data-options-queue-id="fsrs-scheduler-queue-list">Options FSRS 全局排程看板合流检测：#fsrs-scheduler-section / #fsrs-scheduler-refresh-btn / #fsrs-scheduler-metrics-summary / #fsrs-scheduler-queue-list</span>
+    <p class="fixture-note">气泡 FSRS 徽章锚点语料经 computeBubbleFsrsBadge 计算（S=12.5 天、3 天前复习 → R≈0.973 → fresh「熟练度 97% · N天后复习」）；1-4 快速复习经 applyBubbleFsrsQuickReview 更新 stability/difficulty/reps/lapses/lastReviewAt/nextReviewAt 后经 UPDATE_VOCAB patch.fsrs.{s,d} 回写生词分桶（SW 白名单钳制 s∈[0.3,3650]/d∈[1,10]），错题本按 again 累加 / good·easy 消解 / hard 不变同步 jpPracticeMistakeLog；从句树 SVG 悬浮预览评测行划选后由阅读舱 🌳 按钮实时渲染矢量从句树浮层并一键导出 .svg 卡片；Track A 看板与 Track B 波形控件按本区 data-*-id 锚点在第 ㉓ 段做合流检测（未合流放行模式，0 SKIP）。</p>
+  </section>
+
+  <!-- 14. Round25（v1.7.5 分工C）跟读自动评分联动 / 双舱一键跟读 / A·B 合流检测靶区（冻结协议 §4.3 Track C）：
+       侧栏第六题型自动评分面板锚点（#sp-shadow-auto-score-panel 冻结 ID 组：分值 / 推荐档位徽标 /
+       音高·节奏分项条 / 1~4 档位按钮组 + recommendFsrsRatingFromShadowScore 阈值语料 85/70/50）+
+       跟读评测原句（data-shadow-source 与第 13 靶区预览行同源句式，双舱从句树浮层可复用同句）+
+       双舱从句树浮层一键跟读冻结 ID 锚点（#pdf-syntax-shadow-btn / #epub-syntax-shadow-btn +
+       评分结果胶囊 + 分项条 panel + 既有浮层/预览按钮 ID 组）；
+       Track B 影音舱跟读双轨合流检测锚点（#media-shadow-record-btn / #ab-shadow-overlay-canvas /
+       #media-shadow-score-badge / computeShadowingPitchMatch·extractPitchContourYin 出口）由
+       第 ㉔ 段打开 player.html 按本区 data-*-id 锚点做合流检测（未合流放行）；
+       Track A SW 瘦身与白名单合流检测锚点（version 1.7.5 / SW 行数 ≤6600 / UPDATE_VOCAB
+       patch.fsrs 白名单全字段 {s,d,dueAt,lastReviewAt,reviews,lapses}）。
+       注意：靶区注释一律用中文，避免新增日文词拖慢 ANALYZE 词典冷加载（E2E 每次全冷启动） -->
+  <section id="round25-shadowing-score-overlay-target">
+    <h2>ラウンド25検証区（シャドーイング採点・ワンタップ連動・合流检测）</h2>
+    <p id="round25-shadow-sentence" data-shadow-source="雨が降らなくなったにもかかわらず、出かける前に傘を持って行ったほうがいいに決まっている。">雨が降らなくなったにもかかわらず、出かける前に傘を持って行ったほうがいいに決まっている。</p>
+    <span id="round25-shadow-panel-anchor" data-panel-id="sp-shadow-auto-score-panel" data-score-value-id="sp-shadow-score-value" data-rec-badge-id="sp-shadow-rec-badge" data-bars-id="sp-shadow-bars" data-bar-pitch-id="sp-shadow-bar-pitch" data-bar-rhythm-id="sp-shadow-bar-rhythm" data-rate-row-id="sp-shadow-rate-row" data-confirm-hint-id="sp-shadow-confirm-hint" data-threshold-easy="85" data-threshold-good="70" data-threshold-hard="50">侧栏第六题型自动评分面板冻结 ID：#sp-shadow-auto-score-panel（分值 + 音高/节奏分项条 + 推荐 1~4 档位自动高亮 · 手动覆盖权保留 · 阈值 85/70/50）</span>
+    <span id="round25-viewer-shadow-anchor" data-pdf-btn-id="pdf-syntax-shadow-btn" data-pdf-result-id="pdf-syntax-shadow-result" data-pdf-panel-id="pdf-syntax-shadow-panel" data-epub-btn-id="epub-syntax-shadow-btn" data-epub-result-id="epub-syntax-shadow-result" data-epub-panel-id="epub-syntax-shadow-panel" data-pdf-popover-id="pdf-syntax-preview-popover" data-epub-popover-id="epub-syntax-preview-popover" data-pdf-preview-btn-id="pdf-syntax-preview-btn" data-epub-preview-btn-id="epub-syntax-preview-btn">双舱从句树浮层一键跟读冻结 ID：#pdf-syntax-shadow-btn / #epub-syntax-shadow-btn（评分胶囊 + 分项条 + 确定性演示桩）</span>
+    <span id="round25-player-shadow-anchor" data-record-btn-id="media-shadow-record-btn" data-overlay-canvas-id="ab-shadow-overlay-canvas" data-score-badge-id="media-shadow-score-badge" data-pitch-match-fn="computeShadowingPitchMatch" data-pitch-extract-fn="extractPitchContourYin" data-overlay-contract="overallScore,pitchScore,rhythmScore,hitRate">影音舱跟读双轨合流检测：#media-shadow-record-btn / #ab-shadow-overlay-canvas / #media-shadow-score-badge（Track B · §3 跨路解耦契约）</span>
+    <span id="round25-sw-anchor" data-version="1.7.5" data-sw-line-limit="6600" data-sw-line-target="6550" data-vocab-update-type="UPDATE_VOCAB" data-fsrs-fields="s,d,dueAt,lastReviewAt,reviews,lapses" data-delivery-gate="requireRound25Snapshots">SW 瘦身与白名单合流检测：version 1.7.5 / SW 行数 ≤6600 / UPDATE_VOCAB fsrs 白名单全字段 / 交付门禁 requireRound25Snapshots（Track A）</span>
+    <p class="fixture-note">侧栏第六题型锚点组经 practice.js prShadowRenderScorePanel 渲染 #sp-shadow-auto-score-panel（scoreShadowingWaveformSample 分项评分 + recommendFsrsRatingFromShadowScore 推荐档位 is-recommended 自动高亮，确认窗 PR_SHADOW_CONFIRM_MS=2600ms 内面板/键盘可覆盖，窗满自动确认落账 REVIEW_GRADE）；双舱锚点组验证 #pdf-syntax-shadow-btn / #epub-syntax-shadow-btn 对 data-shadow-source 原句一键跟读（createShadowingAudioCapture 三级降级 + 确定性演示桩同输入恒同分）并回显评分胶囊与音高/节奏分项条；Track B 跟读双轨与 Track A 白名单/SW 瘦身按本区 data-*-id 锚点在第 ㉔ 段做合流检测（未合流放行模式，0 SKIP）。</p>
+  </section>
+
+  <!-- 15. Round26（v1.7.6 分工C）多端同步健壮性联动 / A·B·C 合流检测靶区（冻结协议 §3.3 Track C）：
+       Options 遥测诊断面板 + 冲突解决抽屉冻结 ID 锚点（#sync-telemetry-panel 面板/摘要/日志/
+       健康胶囊/退避行 + #sync-manual-retry-btn 立即重试 + #sync-conflict-modal 对比抽屉与
+       三裁决按钮组）供第 ㉕ 段打开 options.html 真机挂载检测；
+       侧栏 / Popup / 练习同步感知联动冻结 ID 锚点（#sp-sync-alert-banner 提醒条两态 +
+       #popup-sync-alert 弹窗提醒条 + #practice-sync-queue-badge 待同步微标 + 三端 v1.7.6
+       版本戳）供第 ㉕ 段真机挂载与渲染检测；
+       冲突视图模型语料（data-conflict-* 本地/远端词条与 FSRS 双端语料 + 策略矩阵阈值语料）
+       供 study.js buildSyncConflictViewModel / summarizeSyncTelemetryMetrics 真机直测；
+       Track A 同步四端点（GET_SYNC_STATUS / TRIGGER_SYNC_RETRY / RESOLVE_SYNC_CONFLICT /
+       GET_SYNC_TELEMETRY）+ SW 行数 ≤6600 / 版本 1.7.6 / requireRound26Snapshots 交付门禁
+       合流检测锚点（未合流放行）；
+       Track B 影音舱底噪校准（#media-shadow-calibrate-btn + calibrateShadowNoiseFloor）与
+       三舱统一导航同步胶囊（.hub-sync-badge 四态）合流检测锚点（未合流放行）。
+       注意：靶区注释一律用中文，避免新增日文词拖慢 ANALYZE 词典冷加载（E2E 每次全冷启动） -->
+  <section id="round26-sync-robustness-target">
+    <h2>ラウンド26検証区（同期テレメトリ・コンフリクト解決・合流检测）</h2>
+    <span id="round26-telemetry-anchor" data-telemetry-panel-id="sync-telemetry-panel" data-telemetry-summary-id="sync-telemetry-summary" data-telemetry-log-id="sync-telemetry-log-list" data-telemetry-health-id="sync-telemetry-health" data-telemetry-backoff-id="sync-telemetry-backoff" data-retry-btn-id="sync-manual-retry-btn" data-refresh-btn-id="sync-telemetry-refresh-btn" data-telemetry-endpoint="GET_SYNC_TELEMETRY" data-retry-endpoint="TRIGGER_SYNC_RETRY" data-log-render-max="10">Options 同步遥测诊断面板冻结 ID：#sync-telemetry-panel（健康胶囊 + 摘要行 + 退避倒计时 + 最近 10 条事件日志 + #sync-manual-retry-btn 立即重试）</span>
+    <span id="round26-conflict-anchor" data-conflict-section-id="sync-conflict-section" data-conflict-list-id="sync-conflict-list" data-conflict-count-id="sync-conflict-count" data-conflict-modal-id="sync-conflict-modal" data-conflict-modal-title-id="sync-conflict-modal-title" data-conflict-modal-body-id="sync-conflict-modal-body" data-conflict-modal-recommend-id="sync-conflict-modal-recommend" data-keep-local-btn-id="sync-conflict-keep-local-btn" data-take-remote-btn-id="sync-conflict-take-remote-btn" data-smart-merge-btn-id="sync-conflict-smart-merge-btn" data-modal-close-btn-id="sync-conflict-modal-close-btn" data-resolve-endpoint="RESOLVE_SYNC_CONFLICT" data-resolve-actions="keep-local,take-remote,smart-merge" data-conflict-view-model-fn="buildSyncConflictViewModel">Options 同步冲突解决抽屉冻结 ID：#sync-conflict-modal（本地/远端逐字段并排对比 + 三裁决按钮组，RESOLVE_SYNC_CONFLICT 闭环落盘）</span>
+    <span id="round26-ui-sync-anchor" data-sidepanel-banner-id="sp-sync-alert-banner" data-sidepanel-banner-text-id="sp-sync-alert-text" data-sidepanel-action-btn-id="sp-sync-alert-action" data-sidepanel-dismiss-btn-id="sp-sync-alert-dismiss" data-popup-alert-id="popup-sync-alert" data-popup-alert-text-id="popup-sync-alert-text" data-practice-badge-id="practice-sync-queue-badge" data-sidepanel-stamp-id="sp-version-stamp" data-popup-stamp-id="popup-version-stamp" data-options-stamp-id="options-version-stamp" data-sidepanel-status-endpoint="GET_SYNC_STATUS" data-banner-tone-queued="queued" data-banner-tone-conflict="conflict" data-practice-fn="prSyncQueueBadgeState" data-sidepanel-fn="spSyncAlertState">三端同步感知联动冻结 ID：#sp-sync-alert-banner / #popup-sync-alert / #practice-sync-queue-badge + 三端版本戳 v1.7.6（sidepanel / popup / options）</span>
+    <span id="round26-study-fn-anchor" data-conflict-fn="buildSyncConflictViewModel" data-telemetry-fn="summarizeSyncTelemetryMetrics" data-conflict-fields="meaning,note,reading,tags,sentence,fsrs" data-conflict-strategies="keep-local,take-remote,smart-merge,none" data-conflict-keys="ok,word,conflictId,fields,diffCount,localUpdatedAt,remoteUpdatedAt,newerSide,recommendedStrategy,recommendedStrategyLabel,autoMergeable,severity,reasons" data-telemetry-keys="total,okCount,failCount,successRate,p95LatencyMs,avgLatencyMs,backlogDepth,lastEventAt,health,healthLabel" data-telemetry-healths="healthy,degraded,critical,idle" data-study-utils-mount="__JP_STUDY_UTILS__">study.js Round26 双纯函数契约：buildSyncConflictViewModel 冻结 13 键 / summarizeSyncTelemetryMetrics 冻结 10 键</span>
+    <span id="round26-track-a-anchor" data-version="1.7.6" data-sw-line-limit="6600" data-sw-line-target="6580" data-sync-actions="GET_SYNC_STATUS,TRIGGER_SYNC_RETRY,RESOLVE_SYNC_CONFLICT,GET_SYNC_TELEMETRY" data-delivery-gate="requireRound26Snapshots" data-zip-file="japanese-popup-translator-v1.7.6.zip" data-tar-prefix="jp-translator-v1.7.6-round26-">Track A 同步调度中枢合流检测：version 1.7.6 / SW 行数 ≤6600 胶水层 / 同步四端点 / 交付门禁 requireRound26Snapshots</span>
+    <span id="round26-track-b-anchor" data-calibrate-btn-id="media-shadow-calibrate-btn" data-calibrate-fn="calibrateShadowNoiseFloor" data-calibrate-rms-min="0.004" data-calibrate-rms-max="0.06" data-hub-badge-class="hub-sync-badge" data-hub-badge-states="is-synced,is-syncing,is-offline-queued,is-conflict" data-player-api-version="1.7.1">Track B 三舱同步胶囊与底噪校准合流检测：.hub-sync-badge 四态 + #media-shadow-calibrate-btn（钳制 [0.004, 0.06]）+ player.js API.version 1.7.1 冻结</span>
+    <p class="fixture-note">Options 遥测面板锚点组在第 ㉕ 段经 GET_SYNC_TELEMETRY 真机直测（Track A 合流检测：未合流按空事件 idle 态放行）；冲突抽屉锚点组验证 buildSyncConflictViewModel 推荐策略预选与 RESOLVE_SYNC_CONFLICT 三裁决闭环（keep-local/take-remote/smart-merge）；冲突语料（词头 同期衝突語：本地 note 更新于 T1、远端 note 改写于 T2>T1、双端 FSRS 复习态分叉）经动态 import study.js 直测策略矩阵（单侧改写→保留较新、FSRS-only→智能合并可自动、双侧并发→人工确认）；三端同步感知联动锚点组验证侧栏提醒条两态语义（queued 琥珀/conflict 红）、Popup 提醒条与练习微标（prSyncQueueBadgeState 纯函数 + GET_SYNC_STATUS 消费端，端点缺席自动隐藏不爆雷）；Track A 同步四端点与 SW 行数/版本位、Track B 三舱 .hub-sync-badge 四态胶囊与 OBS-25-1 底噪校准按本区 data-*-id 锚点在第 ㉕ 段做合流检测（未合流放行模式，0 SKIP 双向可过）。</p>
+  </section>
+
+  <!-- 16. Round27（v1.7.7 分工C）中段深化 / A·B·C 合流检测靶区（冻结协议 §3.4 Track C）：
+       四组锚点 data-r27-hlc-sync / data-r27-mora-kernel / data-r27-fsrs-personalization /
+       data-r27-eval-guard 供第 ㉖ 段真机检测：
+       ① HLC 同步合并（Track A 合流检测，未合流放行）：advanceHybridLogicalClock /
+       compareHlcTimestamps / mergeFieldVersionVectors / verifyWebdavEtagPrecondition 四函数 +
+       __JP_DICT_CORE__ 挂载 + 冲突窗 30000ms + 本地 WebDAV 弱网 fixture 场景
+       （延迟抖动 / 429 Retry-After / 503 / ETag 412）；
+       ② 莫拉音调核（Track B 合流检测，未合流放行）：alignShadowMoraPitchContour /
+       evaluateMoraAccentKernel / analyzeShadowRhythmAndPauses / manageShadowNoiseProfile 四函数 +
+       三档底噪档案（quiet-room / normal-indoor / noisy-commute）+ player.js API.version 1.7.1 冻结；
+       ③ FSRS 个性化（Track C 本轨）：study.js 三纯函数（fitPersonalizedFsrsWeights 冻结 10 键 /
+       buildFsrsRetentionCurveModel 冻结 7 键 / buildAdaptiveFsrsRemediationCards 冻结 6 键）+
+       Options 个性化看板 / 侧栏留存胶囊 / 练习转卡横幅 / Popup 健康微标四端冻结 ID +
+       jpFsrsPersonalizationFit 跨端键 + 样本门槛 20 + 三端 v1.7.7 版本戳；
+       ④ E2E 转义守卫与终验口径：buildSafeEvalExpression / verifyEvalTemplateEscapeSafety /
+       assertNoRawControlEscapes + 独占端口 9427 / Profile /tmp/jpt-e2e-r27-9427 +
+       SW 行数 ≤6565（硬红线 6600）+ requireRound27Snapshots 交付门禁（字节 > 45,000,000 拦截残桩）。
+       注意：靶区注释一律用中文，避免新增日文词拖慢 ANALYZE 词典冷加载（E2E 每次全冷启动） -->
+  <section id="round27-midstage-deepening-target">
+    <h2>ラウンド27検証区（HLC同期・モーラ音調核・FSRS個別化・合流检测）</h2>
+    <span id="round27-hlc-sync-anchor" data-r27-hlc-sync="hlc-sync" data-hlc-fn-advance="advanceHybridLogicalClock" data-hlc-fn-compare="compareHlcTimestamps" data-hlc-fn-vector="mergeFieldVersionVectors" data-hlc-fn-etag="verifyWebdavEtagPrecondition" data-hlc-mount="__JP_DICT_CORE__" data-hlc-conflict-window-ms="30000" data-hlc-drift-max-ms="60000" data-hlc-fields="meaning,reading,jlpt,tags,examples,fsrs" data-webdav-chaos-latency="latencyMs" data-webdav-chaos-throttle="429" data-webdav-chaos-unavailable="503" data-webdav-chaos-conflict="412" data-webdav-chaos-bind="127.0.0.1:0">Track A（合流检测 · 未合流放行）：HLC 混合逻辑时钟 + 逐字段版本向量 + ETag 412 乐观锁 + 本地 WebDAV 弱网 fixture（429 Retry-After / 503 / 断连 / 动态端口 127.0.0.1:0）</span>
+    <span id="round27-mora-kernel-anchor" data-r27-mora-kernel="mora-kernel" data-mora-fn-align="alignShadowMoraPitchContour" data-mora-fn-evaluate="evaluateMoraAccentKernel" data-mora-fn-rhythm="analyzeShadowRhythmAndPauses" data-mora-fn-profile="manageShadowNoiseProfile" data-mora-profiles="quiet-room,normal-indoor,noisy-commute" data-mora-recalibration-days="7" data-mora-pitch-types="heiban,atamadaka,nakadaka,odaka,unknown" data-mora-player-api-version="1.7.1">Track B（合流检测 · 未合流放行）：莫拉级音调核对齐 + 下がり目判定 + MPS 语速停顿检测 + 三档底噪校准档案（7 天超期重校准）+ player.js API.version 1.7.1 冻结</span>
+    <span id="round27-fsrs-personalization-anchor" data-r27-fsrs-personalization="fsrs-personalization" data-fsrs-fn-fit="fitPersonalizedFsrsWeights" data-fsrs-fn-curve="buildFsrsRetentionCurveModel" data-fsrs-fn-cards="buildAdaptiveFsrsRemediationCards" data-fsrs-fit-keys="ok,mode,sampleSize,weights,s0ByRating,d0Offset,retentionScalar,brierScore,logLossImprovementPct,predictedRetentionCurve" data-fsrs-curve-keys="ok,stabilityDays,targetRetention,optimalReviewDay,currentRetention,curvePoints,healthBand" data-fsrs-cards-keys="ok,candidateCount,highPriorityCount,cards,dedupedSkippedCount,strategyVersion" data-fsrs-fit-min-sample="20" data-fsrs-fit-rounds="15" data-fsrs-retention-target="0.90" data-fsrs-fit-storage-key="jpFsrsPersonalizationFit" data-fsrs-remediation-queue-key="jpFsrsRemediationQueue" data-fsrs-panel-id="fsrs-personalization-panel" data-fsrs-fit-btn-id="fsrs-fit-trigger-btn" data-fsrs-curve-svg-id="fsrs-retention-curve-svg" data-fsrs-options-mount="__JP_OPTIONS_FSRS_PERSONALIZATION__" data-fsrs-sidepanel-pill-id="sp-fsrs-retention-pill" data-fsrs-practice-banner-id="practice-remediation-card-banner" data-fsrs-popup-badge-id="popup-fsrs-health-badge" data-fsrs-study-utils-mount="__JP_STUDY_UTILS__" data-fsrs-strategy-version="r27-fsrs-remediation-v1" data-options-stamp="v1.7.7" data-sidepanel-stamp="v1.7.7" data-popup-stamp="v1.7.7">Track C（本轨主控）：study.js FSRS 三纯函数冻结键契约 + Options 个性化看板 / 侧栏留存胶囊 / 练习转卡横幅 / Popup 健康微标四端联动 + 跨端键 jpFsrsPersonalizationFit + 样本门槛 20 / 15 轮梯度 / R=0.90 目标 + 三端 v1.7.7 版本戳</span>
+    <span id="round27-eval-guard-anchor" data-r27-eval-guard="eval-guard" data-eval-safe-fn="buildSafeEvalExpression" data-eval-guard-fn="verifyEvalTemplateEscapeSafety" data-eval-escape-guard="assertNoRawControlEscapes" data-e2e-port="9427" data-e2e-profile="/tmp/jpt-e2e-r27-9427" data-sw-line-target="6565" data-sw-line-limit="6600" data-player-api-version="1.7.1" data-delivery-gate="requireRound27Snapshots" data-zip-file="japanese-popup-translator-v1.7.7.zip" data-tar-prefix="jp-translator-v1.7.7-round27-" data-snapshot-min-bytes="45000000">E2E 终验口径：buildSafeEvalExpression 安全调用链 + verifyEvalTemplateEscapeSafety 静态扫描守卫 + assertNoRawControlEscapes 转义防线 + 独占端口 9427 / Profile /tmp/jpt-e2e-r27-9427 + SW 行数 ≤6565（硬红线 6600）+ requireRound27Snapshots（精确字节 &gt; 45,000,000 拦截残桩）+ player.js API.version 1.7.1 冻结守卫</span>
+    <p class="fixture-note">Round27 中段深化四锚点组在第 ㉖ 段真机验证：HLC 合并语料（词头 HLC同時刻語：本地/远端物理戳同窗、counter 分序，经动态 import dict-core.js 直测因果偏序与字段向量裁决，Track A 未合流按无 HLC 函数放行）；莫拉调核语料（詞頭 ピッチ調核語：expected [0,1,1,0] 頭高型，经动态 import player.js 直测 evaluateMoraAccentKernel 九键契约，Track B 未合流放行）；FSRS 个性化语料（样本 ≥20 条确定性复习日志直测 fitPersonalizedFsrsWeights 十键契约与 R(t) 曲线解析交点 S·scalar）；E2E 转义守卫以 buildSafeEvalExpression 构造全部第 ㉖ 段求值表达式（禁裸多行模板直传 CDP evaluate）。</p>
+  </section>
+
+  <!-- 17. Round28（v1.7.8 分工C）收官打磨 / A·B·C 合流检测靶区（冻结协议 §2.6/§3.4 Track C）：
+       四组锚点 data-r28-sync-alarm / data-r28-sandhi-sparkline / data-r28-fsrs-refit /
+       data-r28-perf-budget 供第 ㉗ 段真机检测：
+       ① 周期自动同步闹钟对账（Track A 合流检测，未合流放行）：CONFIGURE_AUTO_SYNC_ALARM /
+       planIncrementalBucketReconcile / dispatchSyncAlarmAndNotify 三函数 + __JP_DICT_CORE__ 挂载 +
+       16 桶脏位图掩码（0x0000~0xFFFF）+ 周期 30 分钟（范围 5~720）+ 闹钟名 jp-webdav-auto-reconcile +
+       5 域扩展载荷（vocab/media/decks/wrongQuestions/grammarCards）；
+       ② 连读音变与跟读趋势（Track B 合流检测，未合流放行）：evaluateSandhiAndPhraseIntonation /
+       buildShadowAttemptProgressModel / optimizeShadowAudioFramePool 三函数 + #shadow-attempt-sparkline
+       微折线容器 + jpMediaShadowAttemptHistory（maxPerCue 5）+ player.js API.version 1.7.1 冻结；
+       ③ FSRS 自动重拟合守卫（Track C 本轨主控）：study.js 三纯函数（evaluateFsrsRefitTriggerAndDrift
+       冻结 9 键 / reconcileFsrsCardAndReviewLogs 冻结 8 键 / computeUiRenderAndShardPerfBudget 冻结
+       7 键）+ 漂移钳制 0.18 + 日志阈值 30 / 陈旧窗 14 天 / Brier 恶化 0.035 + 跨端键 jpFsrsRefitState +
+       四端新 DOM 冻结 ID（#fsrs-refit-drift-guard-badge / #fsrs-perf-budget-indicator /
+       #sp-fsrs-sync-reconcile-pill / #practice-weak-mora-boost-tag / #popup-auto-sync-dot）+
+       四端 v1.7.8 版本戳；
+       ④ probeSeq 回执对账与终验口径：buildSafeEvalExpression 安全链 + verifyLoopbackProbeReceipt
+       服务端令牌回执计数 + 断连错误码白名单（ECONNRESET / UND_ERR_SOCKET / FETCH_ABORTED_BY_CHAOS）
+       + BACKOFF_WAIT 重试状态机 + 独占端口 9428 / Profile /tmp/jpt-e2e-r28-9428 +
+       requireRound28Snapshots 交付门禁（zip > 45,000,000 拦截残桩 + tar < 120,000,000 拦截膨胀）。
+       注意：靶区注释一律用中文，避免新增日文词拖慢 ANALYZE 词典冷加载（E2E 每次全冷启动） -->
+  <section id="round28-polish-and-perf-target">
+    <h2>ラウンド28検証区（自動同期対観・連読音変・FSRS再適合・性能予算）</h2>
+    <span id="r28-sync-alarm-probe" data-r28-sync-alarm="sync-alarm" data-r28-fn-configure="CONFIGURE_AUTO_SYNC_ALARM" data-r28-fn-reconcile="planIncrementalBucketReconcile" data-r28-fn-dispatch="dispatchSyncAlarmAndNotify" data-r28-dict-mount="__JP_DICT_CORE__" data-r28-alarm-name="jp-webdav-auto-reconcile" data-r28-interval-default="30" data-r28-interval-min="5" data-r28-interval-max="720" data-r28-bucket-mask-bits="16" data-r28-mask-range="0x0000~0xFFFF" data-r28-extended-domains="vocab,media,decks,wrongQuestions,grammarCards" data-r28-notify-cooldown-ms="1800000">Track A（合流检测 · 未合流放行）：周期性自动增量对账闹钟（chrome.alarms 周期调度）+ 16 桶脏位图增量摘要对比 + 5 域统一增量载荷 + critical 桌面告警 30 分钟冷却防抖</span>
+    <span id="r28-sandhi-sparkline-probe" data-r28-sandhi-sparkline="sandhi-sparkline" data-r28-fn-sandhi="evaluateSandhiAndPhraseIntonation" data-r28-fn-trend="buildShadowAttemptProgressModel" data-r28-fn-pool="optimizeShadowAudioFramePool" data-r28-player-mount="__JP_MEDIA_PLAYER_CORE__" data-r28-sparkline-id="shadow-attempt-sparkline" data-r28-history-key="jpMediaShadowAttemptHistory" data-r28-max-per-cue="5" data-r28-weak-streak="2" data-r28-frame-size="2048" data-r28-pool-buffers="16" data-r28-trend-directions="improving,steady,regressing" data-r28-player-api-version="1.7.1">Track B（合流检测 · 未合流放行）：连读音变与词调核协同评测 + 多次跟读进步趋势微折线（同一句目最近 5 次滑动窗）+ WebAudio/YIN 帧缓冲池复用 + player.js API.version 1.7.1 冻结</span>
+    <span id="r28-fsrs-refit-probe" data-r28-fsrs-refit="fsrs-refit" data-r28-fn-refit="evaluateFsrsRefitTriggerAndDrift" data-r28-fn-merge="reconcileFsrsCardAndReviewLogs" data-r28-fn-budget="computeUiRenderAndShardPerfBudget" data-r28-refit-keys="shouldRefit,triggerReason,deltaLogCount,daysSinceLastFit,brierDrift,clampedWeights,maxObservedDrift,isDriftClamped,nextRefitState" data-r28-merge-keys="ok,mergedFsrs,mergedReviewLogs,dedupedLogCount,addedFromRemoteCount,resolutionStrategy,hadConcurrentReviews,reconciledAt" data-r28-budget-keys="ok,recommendedBatchSize,estimatedFirstPaintMs,withinFrameBudget,virtualWindowRange,degradeAnimations,perfGrade" data-r28-drift-max="0.18" data-r28-delta-logs-min="30" data-r28-max-age-ms="1209600000" data-r28-brier-threshold="0.035" data-r28-frame-budget-ms="16.0" data-r28-refit-storage-key="jpFsrsRefitState" data-r28-study-utils-mount="__JP_STUDY_UTILS__" data-r28-options-badge-id="fsrs-refit-drift-guard-badge" data-r28-options-budget-id="fsrs-perf-budget-indicator" data-r28-sidepanel-pill-id="sp-fsrs-sync-reconcile-pill" data-r28-practice-tag-id="practice-weak-mora-boost-tag" data-r28-popup-dot-id="popup-auto-sync-dot" data-r28-options-mount="__JP_OPTIONS_FSRS_REFIT__" data-r28-sidepanel-mount="__JP_SIDEPANEL_FSRS_RECONCILE__" data-r28-practice-mount="__JP_PRACTICE_WEAK_MORA__" data-r28-popup-mount="__JP_POPUP_AUTO_SYNC_DOT__" data-options-stamp="v1.7.8" data-sidepanel-stamp="v1.7.8" data-popup-stamp="v1.7.8">Track C（本轨主控）：study.js FSRS 三纯函数冻结键契约（9/8/7 键）+ 漂移钳制 0.18 + 跨端复习日志幂等合并 + UI 16ms 帧预算 + 跨端键 jpFsrsRefitState + 四端新 DOM 与 v1.7.8 版本戳</span>
+    <span id="r28-perf-budget-probe" data-r28-perf-budget="perf-budget" data-eval-safe-fn="buildSafeEvalExpression" data-eval-guard-fn="verifyEvalTemplateEscapeSafety" data-eval-escape-guard="assertNoRawControlEscapes" data-receipt-fn="verifyLoopbackProbeReceipt" data-probe-seq-param="probeSeq" data-destroy-error-codes="ECONNRESET,UND_ERR_SOCKET,FETCH_ABORTED_BY_CHAOS" data-retry-backoff-state="BACKOFF_WAIT" data-e2e-port="9428" data-e2e-profile="/tmp/jpt-e2e-r28-9428" data-delivery-gate="requireRound28Snapshots" data-zip-file="japanese-popup-translator-v1.7.8.zip" data-tar-prefix="jp-translator-v1.7.8-round28-" data-snapshot-min-bytes="45000000" data-snapshot-tar-max-bytes="120000000" data-player-api-version="1.7.1">E2E 终验口径：buildSafeEvalExpression 安全调用链 + verifyLoopbackProbeReceipt 服务端令牌回执对账（废除裸 catch 放行）+ 断连错误码白名单与 BACKOFF_WAIT 重试状态机 + 独占端口 9428 / Profile /tmp/jpt-e2e-r28-9428 + requireRound28Snapshots（zip &gt; 45,000,000 拦截残桩 + tar &lt; 120,000,000 拦截膨胀）+ player.js API.version 1.7.1 冻结守卫</span>
+    <p class="fixture-note">Round28 收官打磨四锚点组在第 ㉗ 段真机验证：周期对账语料（16 桶脏位图 0x0000~0xFFFF 直测 planIncrementalBucketReconcile 九键增量桶集合，Track A 未合流按无函数放行）；连读趋势语料（同一句目 5 次尝试历史直测 buildShadowAttemptProgressModel 八键趋势模型，Track B 未合流放行）；FSRS 重拟合语料（40 条新增日志直测 evaluateFsrsRefitTriggerAndDrift 九键触发与 0.18 钳制、双端分叉日志直测 reconcileFsrsCardAndReviewLogs 八键幂等合并）；渲染预算语料（itemCount 500 / shardCount 8 直测 computeUiRenderAndShardPerfBudget 七键批次与帧预算）；probeSeq 回执对账以本地混沌服务器实收令牌计数核验页内探测因果（本机 Chromium 明文回环响应截断环境以 Node 侧真 HTTP 全链证据收口）。</p>
+  </section>
+
+  <!-- 18. Round30（v1.8.0）直播字幕 Roll-up / 新闻 NHK Easy 注音与无损回滚 / 双引擎 ASR / 沉浸制卡真机靶区 -->
+  <section id="round30-v180-live-news-asr-target">
+    <h2>ラウンド30検証区（ライブ字幕・NHK Easy注音・ASR双エンジン・制卡）</h2>
+    <div id="r30-nhk-easy-sim" class="content--detail-main" data-nhk-easy="1">
+      <p id="r30-nhk-native-ruby"><ruby>日本<rt>にほん</rt></ruby><ruby>政府<rt>せいふ</rt></ruby>は<ruby>経済<rt>けいざい</rt></ruby><ruby>対策<rt>たいさく</rt></ruby>を<ruby>発表<rt>はっぴょう</rt></ruby>しました。</p>
+      <p id="r30-news-plain-para">日本の新しい物価高対策とエネルギー支援策が国会で議論され、今週中にも成立する見通しとなりました。</p>
+      <aside class="related-sidebar"><p>関連記事：広告・ナビゲーション除外対象テキスト。</p></aside>
+    </div>
+    <div id="r30-live-rollup-sim" data-platform="youtube-live">
+      <div class="r30-caption-window-container">
+        <span class="r30-caption-segment" id="r30-live-seg-1">東京株式市場の日経平均株価は</span>
+        <span class="r30-caption-segment" id="r30-live-seg-2">午後の取引で大幅に反発しました</span>
+      </div>
+      <div id="r30-twitch-chat-line" data-a-target="chat-line-message">すごい！日経平均が上がってる！</div>
+    </div>
+  </section>
+
+  <!-- 数据与防划选拦截器（外部文件：扩展 origin 的 CSP 禁止内联 script，同源 src 放行） -->
+  <script src="./offline-e2e-page-data.js"></script>
+</body>
+</html>

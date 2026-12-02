@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>日语生词本</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+  <link rel="stylesheet" href="practice.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo">あ</span>
+      <div>
+        <!-- 历史演进注记保留：Round 28 · 收官打磨—FSRS 重拟合与性能预算 -->
+        <h1>日语生词本 <span class="sp-version-stamp" id="sp-version-stamp" title="插件主版本（Round 30 · 双引擎直播实时字幕与新闻深度精读）">v1.8.0</span></h1>
+        <p class="sub" id="stats">加载中…</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn" id="btn-practice" title="题型练习">✏️</button>
+      <button class="icon-btn" id="btn-decks" title="词书中心">📖</button>
+      <button class="icon-btn" id="btn-stats-view" title="学习统计">📊</button>
+      <button class="icon-btn" id="btn-browse" title="语法库 / 辨析库">📚</button>
+      <!-- v1.8.0 实时字幕与精听台词本：直播流式转写 / 回看点词 / AB 精听 / 一键 Anki 制卡 -->
+      <button class="icon-btn" id="btn-transcript" title="实时字幕与精听台词本">📺</button>
+      <!-- 1.6.4 文章透视：扫当前页正文出 JLPT 难度雷达与本篇生词预警表 -->
+      <button class="icon-btn" id="btn-radar" title="文章透视（当前页生词雷达）">📡</button>
+      <button class="icon-btn" id="btn-settings" title="设置">⚙</button>
+    </div>
+  </header>
+
+  <!-- v1.7.6（Round26 分工C）轻量同步感知提醒条（GET_SYNC_STATUS 消费端）：离线待同步 (data-tone="queued") /
+       冲突待决 (data-tone="conflict") 两态显示，默认隐藏；文案 #sp-sync-alert-text + 一键跳转 Options 冲突面板
+       #sp-sync-alert-action + 就地确认收起 #sp-sync-alert-dismiss。sidepanel.js
+       refreshSyncAlertBanner 刷新（init + storage.onChanged + online 恢复自动重查）。 -->
+  <div class="sp-sync-alert-banner hidden" id="sp-sync-alert-banner" data-tone="queued" role="status">
+    <span class="sp-sync-alert-text" id="sp-sync-alert-text"></span>
+    <button type="button" class="sp-sync-alert-action" id="sp-sync-alert-action">前往冲突面板</button>
+    <button type="button" class="sp-sync-alert-dismiss" id="sp-sync-alert-dismiss" title="就地确认收起（不消除待同步状态）">知道了</button>
+  </div>
+
+  <!-- v1.7.7（Round27 分工C）FSRS 实时记忆留存胶囊（#sp-fsrs-retention-pill）：读 16 桶词条复习态 +
+       Options 拟合结果 jpFsrsPersonalizationFit（retentionScalar），展示实时平均留存率 +
+       最佳复习窗口（R=0.90 交点 ≈ 稳定度中位数）+ 今日待复习数。sidepanel.js
+       refreshFsrsRetentionPill 刷新（init + storage.onChanged(jpFsrsPersonalizationFit) 自动重算）。 -->
+  <div class="sp-fsrs-retention-pill hidden" id="sp-fsrs-retention-pill" data-band="healthy" role="status" title="FSRS 实时记忆留存（基于词条复习态与个性化校准因子）">
+    <span class="sp-fsrs-retention-text" id="sp-fsrs-retention-text"></span>
+  </div>
+
+  <!-- v1.7.8（Round28 分工C）跨端 FSRS 复习日志合并状态微胶囊（#sp-fsrs-sync-reconcile-pill）：
+       读 jpFsrsSyncReconcileLast（reconcileFsrsCardAndReviewLogs 合并结果缓存写端），展示
+       新增/去重计数与合并策略；data-tone 三态 ok（常态合并）/ warn（并发复习检出）/
+       err（合并失败或非法结果），默认隐藏。sidepanel.js loadSpFsrsSyncReconcile 刷新
+       （init + storage.onChanged(jpFsrsSyncReconcileLast) 自动重渲染）。 -->
+  <div class="sp-fsrs-sync-reconcile-pill hidden" id="sp-fsrs-sync-reconcile-pill" data-tone="ok" role="status" title="跨端 FSRS 复习日志合并状态（多设备离线复习无损合并）">
+    <span class="sp-fsrs-sync-reconcile-text" id="sp-fsrs-sync-reconcile-text"></span>
+  </div>
+
+  <section class="hero" id="hero">
+    <div id="hero-normal">
+      <div class="hero-top">
+        <div class="hero-title">今日学习</div>
+        <div class="hero-date" id="hero-date"></div>
+      </div>
+      <div class="hero-bar-row">
+        <span class="hero-lab">复习</span>
+        <div class="bar"><i id="bar-rev"></i></div>
+        <span class="hero-n" id="num-rev">0 / 0</span>
+      </div>
+      <div class="hero-bar-row">
+        <span class="hero-lab">新词</span>
+        <div class="bar"><i id="bar-new"></i></div>
+        <span class="hero-n" id="num-new">0 / 10</span>
+      </div>
+      <div class="hero-actions">
+        <button class="btn primary grow" id="btn-study">▶ 开始今日学习</button>
+        <button class="btn" id="btn-pick">＋ 挑新词</button>
+      </div>
+      <p class="hero-hint" id="hero-hint"></p>
+    </div>
+    <div id="hero-guide" class="hidden">
+      <p class="guide-title">从哪开始？</p>
+      <p class="guide-sub">生词本还是空的，选一种方式开始积累：</p>
+      <button class="btn primary guide-btn" id="btn-guide-decks">📖 选一本词书（推荐 N3）</button>
+      <button class="btn guide-btn" id="btn-guide-pick">＋ 从查词记录挑词</button>
+      <button class="btn ghost guide-btn" id="btn-guide-skip">我先随便看看</button>
+    </div>
+  </section>
+
+  <div class="toolbar">
+    <input id="search" type="search" placeholder="搜索单词 / 假名 / 释义 / 例句" />
+    <div class="filters" role="tablist">
+      <button class="chip active" data-filter="all">全部</button>
+      <button class="chip" data-filter="due">待复习</button>
+      <button class="chip" data-filter="wrong">错题</button>
+      <button class="chip" data-filter="learning">学习中</button>
+      <button class="chip" data-filter="fresh">未学</button>
+      <button class="chip" data-filter="mastered">已掌握</button>
+      <button class="chip" data-filter="sentence">句子</button>
+      <button class="chip" data-filter="recent">最近</button>
+    </div>
+    <div class="toolbar-row">
+      <button class="btn drill hidden" id="btn-wrong-drill" title="集中刷忘了 ≥2 次的词（按遗忘次数降序）">🔥 错题特训</button>
+      <button class="btn primary" id="btn-review">开始复习</button>
+      <div class="menu-wrap">
+        <button class="btn" id="btn-export-toggle">导出 ▾</button>
+        <div class="menu hidden" id="export-menu">
+          <button class="menu-item" id="btn-export-csv">Anki CSV</button>
+          <button class="menu-item" id="btn-export-anki-plus" title="含全部义项、多例句、来源与复习进度（Anki 2.1.55+ 导入）">Anki+ 全量</button>
+          <!-- 1.5.1：AnkiConnect 一键同步（Anki 桌面端需开启 AnkiConnect 插件，码 2055492159） -->
+          <button class="menu-item" id="btn-export-anki-connect" title="一键推送到 Anki 桌面端「日语生词本」牌组（需开启 AnkiConnect 插件，码 2055492159）">⇄ 同步到 AnkiConnect</button>
+          <button class="menu-item" id="btn-export-md">Markdown</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1.6.3 标签筛选栏：动态标签胶囊（全部 + #标签）+ 🎯/✏ 仅刷此标签；仅首页显示，无标签时隐藏 -->
+  <div class="tagbar hidden" id="tagbar"></div>
+
+  <main id="list" class="list"></main>
+
+  <section id="review" class="review hidden">
+    <div class="review-dir">
+      <button class="chip active" id="dir-fw" data-dir="fw">日 → 中</button>
+      <button class="chip" id="dir-rev" data-dir="rev">中 → 日</button>
+      <!-- 1.5.1 第三卡面方向：原句回忆（正面=目标词挖空的原句） -->
+      <button class="chip" id="dir-ctx" data-dir="ctx">原句</button>
+    </div>
+    <div class="review-card" id="review-card">
+      <p class="review-tag" id="review-tag"></p>
+      <div class="review-head-row">
+        <h2 class="review-word" id="review-word"></h2>
+        <!-- v1.6.8 历史发音最高等级徽标（跟读评分闭环）：词条带 bestShadowingScore 才点亮（showReviewCard 填充） -->
+        <span class="shadowing-history-badge hidden" id="review-shadowing-history" title="历史跟读最高评级"></span>
+        <button class="icon-btn hidden" id="btn-review-speak" title="朗读（再点停止）">🔊</button>
+        <!-- 1.6.4 原声切片按钮：词条带 audioClipId 才亮（音频时长由 showReviewCard 标注）；快捷键 v -->
+        <button class="icon-btn hidden" id="btn-review-audio" title="播放真人原声切片（快捷键 v）">🎙️</button>
+      </div>
+      <p class="review-phonetic" id="review-phonetic"></p>
+      <div class="review-pitch hidden" id="review-pitch"></div>
+      <div class="review-back hidden" id="review-back">
+        <p class="review-meaning" id="review-meaning"></p>
+        <div class="rv-senses" id="rv-senses"></div>
+        <p class="review-sentence" id="review-sentence"></p>
+        <!-- 1.6.4 原句语法剖析块：🌿 展开/收起主从句色块与格助词标记（showReviewCard 填充） -->
+        <div class="rv-syntax" id="rv-syntax"></div>
+        <!-- v1.6.8 长难句主从从句嵌套树：主句核心 → 一级从句 → 二级嵌套从句三层胶囊树
+             （buildSentenceClauseTree 契约渲染；单句/无原句自动置空） -->
+        <div class="sentence-clause-tree hidden" id="sentence-clause-tree"></div>
+        <!-- v1.7.3（Round23 分工C）从句树矢量 SVG 导出：从句树渲染成功（≥2 从句）时随树显隐，
+             点击 exportClauseTreeSvg → 自包含纯矢量 .svg Blob 下载（XML 实体转义 + 暗/亮双主题，
+             冻结协议 §2.3 Track C 契约2 / §4.3 Track C 任务1） -->
+        <button type="button" class="btn ghost clause-svg-export-btn hidden" id="syntax-export-svg-btn" title="把当前长难句从句树导出为自包含纯矢量 SVG 语法卡片（image/svg+xml，XML 实体转义，暗/亮双主题配色）">🖼️ 导出矢量 SVG</button>
+        <div class="rv-ctx" id="rv-ctx"></div>
+        <div class="rv-rich" id="rv-rich"></div>
+        <!-- 1.6.3 复习卡标签区：标签胶囊 + 快捷打标（＋标签 / t 键呼出输入框） -->
+        <div class="rv-tags" id="rv-tags"></div>
+        <!-- 1.6.7 原声影子跟读（Shadowing）：上半区原声参考波形 vs 下半区跟读波形比对，
+             无麦克风/Headless 环境自动降级为基于原声包络微扰的合成跟读（测试 100% 稳定） -->
+        <div id="shadowing-panel" class="shadowing-panel hidden">
+          <div class="shadowing-actions">
+            <button class="btn ghost" id="btn-shadowing-record" title="录制跟读并与原声波形比对（无麦克风环境自动合成演示波形）">🎙️ 开始跟读</button>
+            <button class="btn ghost" id="btn-shadowing-replay" title="回放上一段跟读录音（降级演示模式回放合成波形）">▶️ 回放跟读</button>
+            <span id="shadowing-score-badge" class="shadowing-score-badge hidden">—</span>
+            <!-- v1.6.8 音频引擎徽标：AudioWorklet（现代引擎）/ ScriptProcessor（降级）/ Synthetic（合成演示） -->
+            <span id="shadowing-engine-mode" class="shadowing-engine-mode hidden" title="跟读音频采集引擎（AudioWorklet → ScriptProcessor → Synthetic 三级降级）"></span>
+          </div>
+          <canvas id="shadowing-canvas" width="320" height="72"></canvas>
+          <p id="shadowing-feedback" class="shadowing-feedback"></p>
+        </div>
+      </div>
+    </div>
+    <div class="review-actions">
+      <button class="btn" id="btn-flip">显示答案（空格）</button>
+      <div class="grade hidden" id="grade">
+        <button class="btn danger" data-grade="again">忘了</button>
+        <button class="btn" data-grade="hard">模糊</button>
+        <button class="btn primary" data-grade="good">记得</button>
+        <button class="btn ok" data-grade="easy">太简单</button>
+      </div>
+      <!-- 1.5.2 撤销上一次评分：flipped 且栈非空时可见；Ctrl/Cmd+Z 同效（undoGrade） -->
+      <button class="btn ghost hidden" id="btn-undo-grade" title="撤销上一次评分（Ctrl/Cmd+Z）：卡状态回滚到评前，当日统计不回收">↩ 撤销评分</button>
+    </div>
+    <!-- 1.6.2 小结按钮文案由 showReviewCard 动态设置：本轮忘了 N 张=「↻ 重刷本轮忘了的词（N）」（只刷 againIds）；
+         忘了 0 张 / 错题特训小结=「再来一轮（全量到期）」（旧语义不变）。此静态文案仅为兜底，展示前必被覆盖 -->
+    <button class="btn primary hidden" id="btn-review-again">再来一轮（全量到期）</button>
+    <button class="btn ghost" id="btn-exit-review">退出复习</button>
+  </section>
+
+  <section id="browse" class="browse hidden">
+    <div class="browse-top">
+      <button class="btn ghost" id="btn-browse-back">← 返回生词本</button>
+      <div class="browse-tabs">
+        <button class="chip active" data-browse="grammar">语法库</button>
+        <button class="chip" data-browse="syn">辨析库</button>
+        <button class="chip" data-browse="idiom">惯用语</button>
+      </div>
+    </div>
+    <div class="browse-filters" id="browse-filters"></div>
+    <input id="browse-search" type="search" placeholder="搜索：句型/含义，或辨析的词" />
+    <div id="browse-list" class="list"></div>
+    <button class="btn ghost hidden" id="browse-more">加载更多</button>
+  </section>
+
+  <section id="statsview" class="browse hidden">
+    <div class="browse-top">
+      <button class="btn ghost" id="btn-stats-back">← 返回生词本</button>
+      <div class="browse-tabs"><span class="chip active">学习统计</span></div>
+    </div>
+    <div class="stat-chips">
+      <div class="stat-chip">🔥 连续 <b id="st-streak">0</b> 天<span class="sc-sub">最长 <b id="st-best">0</b></span></div>
+      <div class="stat-chip">📖 累计 <b id="st-learned">0</b> 词<span class="sc-sub">毕业 <b id="st-grad">0</b></span></div>
+      <div class="stat-chip">🔁 总复习 <b id="st-reviews">0</b> 次<span class="sc-sub">遗忘率 <b id="st-forget">—</b></span></div>
+    </div>
+    <!-- v1.6.8 发音跟读达成率仪表盘：覆盖率 + 平均最高分 + S/A/B/C 历史最高等级分布条
+         （computeShadowingMasteryStats 契约渲染；跟读写回后实时刷新） -->
+    <div class="shadowing-mastery-card" id="shadowing-mastery-card"></div>
+    <div class="week-card">
+      <div class="week-head"><span class="week-title">📋 本周学习</span><span class="week-range" id="week-range"></span></div>
+      <div class="week-grid" id="week-grid"></div>
+      <div class="week-top10" id="week-top10"></div>
+    </div>
+    <h3 class="stat-h">打卡热力图</h3>
+    <div class="heat-wrap" id="heatmap"><div class="heat-grid" id="heat-grid"></div><div class="heat-months" id="heat-months"></div></div>
+    <p class="stat-note" id="heat-note"></p>
+    <h3 class="stat-h">掌握分布</h3>
+    <div class="donut-wrap">
+      <svg id="donut" viewBox="0 0 120 120" role="img"></svg>
+      <div class="donut-legend" id="donut-legend"></div>
+    </div>
+    <!-- 1.5.1：来源 Top10（按 title/url 分组的词数/毕业/待复习排行，renderStatsPage 填充） -->
+    <h3 class="stat-h">来源 Top10</h3>
+    <div id="src-top" class="src-top"></div>
+  </section>
+
+  <section id="picker" class="browse hidden">
+    <div class="browse-top">
+      <button class="btn ghost" id="btn-picker-back">← 返回生词本</button>
+      <span class="picker-tip">按最近查询推荐 · 点 ＋ 加入生词本进今日队列</span>
+      <!-- 1.5.2：本次面板内点「已会」的计数（renderPicker 更新；已知词不再进推荐） -->
+      <span class="picker-tip picker-known-n" id="picker-known"></span>
+    </div>
+    <input id="picker-search" type="search" placeholder="过滤推荐词 / 释义" />
+    <div id="picker-list" class="list"></div>
+    <button class="btn ghost hidden" id="picker-more">换一批</button>
+  </section>
+
+  <section id="practice" class="hidden"><!-- P2-3 题型练习（practice.js 自渲染） -->
+    <!-- v1.6.9 第六题型「原声跟读」静态骨架（practice.js 渲染时以同 ID 结构重建）：
+         #practice-mode-shadowing-toggle 口语题型开关 + #practice-shadowing-box 跟读交互面板
+         （#practice-shadowing-record-btn 录音按钮 + #practice-shadowing-score-badge 评分徽章），
+         四档 FSRS 评分映射与 RECORD_SHADOWING_RESULT 写回见 practice.js（冻结协议 §2.3 契约8） -->
+    <!-- v1.7.1（Round21 分工C）错题本静态骨架：#practice-mistake-count-badge 徽标 +
+         #practice-retry-mistakes-btn「↻ 仅二刷今日错题」小结区按钮（practice.js 渲染开场/小结时
+         以同 ID 结构重建；jpPracticeMistakeLog 落账与二刷队列见 practice.js，冻结协议 §2.2/§2.4）。
+         v1.7.2（Round22 分工C）新增错题导出静态骨架：#practice-export-mistakes-btn 导出按钮
+         （点击 = TSV Anki 直导 / Shift+点击 = CSV）+ #practice-mistake-export-status 状态回显
+         （practice.js prExportMistakeLog 写端 / sidepanel.js hydrateMistakeLastExportSummary
+         读端，jpMistakeLastExportSummary 持久化，冻结协议 §2.2/§2.5） -->
+    <div class="practice-shadowing-setup">
+      <div class="practice-mistake-row">
+        <span class="practice-mistake-count-badge hidden" id="practice-mistake-count-badge" title="今日错题本待复习词数（答对 GOOD/EASY 自动消解出本）">⚖️ 今日错题本 0 词</span>
+        <button type="button" class="btn practice-retry-mistakes-btn hidden" id="practice-retry-mistakes-btn" title="只重刷今日错题本里的词（FSRS 遗忘率加权 ≤20 词）；二刷答对 GOOD/EASY 自动消解出本">↻ 仅二刷今日错题</button>
+        <button type="button" class="btn practice-export-mistakes-btn" id="practice-export-mistakes-btn" title="把今日错题本导出为 Anki 直导 TSV（Shift+点击 = CSV 带表头）；导出摘要持久化并在右侧回显">📤 导出错题（TSV）</button>
+        <span class="practice-mistake-export-status" id="practice-mistake-export-status">尚未导出错题本</span>
+        <!-- v1.7.6（Round26 分工C）待同步队列微标静态骨架（practice.js prRefreshSyncQueueBadge
+             渲染时以同 ID 结构重建；GET_SYNC_STATUS 消费端，离线待同步/冲突待决两态） -->
+        <span class="practice-sync-queue-badge hidden" id="practice-sync-queue-badge" title="多端同步队列状态（离线待同步 / 冲突待决）"></span>
+      </div>
+      <label class="practice-mode-row">
+        <input type="checkbox" id="practice-mode-shadowing-toggle" checked />
+        <span>🎙️ 原声跟读题（第六题型：词条带原声切片时混出）</span>
+      </label>
+    </div>
+    <div class="practice-shadowing-box" id="practice-shadowing-box" hidden>
+      <div class="practice-shadowing-actions">
+        <button type="button" class="practice-shadowing-record-btn" id="practice-shadowing-record-btn">🎙️ 开始跟读</button>
+        <span class="practice-shadowing-score-badge hidden" id="practice-shadowing-score-badge">—</span>
+      </div>
+      <!-- v1.7.5（Round25 分工C）自动评分面板静态骨架（practice.js prShadowRenderScorePanel
+           渲染时以同 ID 结构重建）：#sp-shadow-auto-score-panel 自动评分分值 + 音高/节奏分项条 +
+           FSRS 1~4 评分按钮组（推荐档位自动高亮 is-recommended，手动点击覆盖权保留）；
+           分项评分 scoreShadowingWaveformSample / 档位推荐 recommendFsrsRatingFromShadowScore
+           见 study.js（§3 跨路解耦契约，与 Track B computeShadowingPitchMatch 同构） -->
+      <div class="sp-shadow-auto-score-panel" id="sp-shadow-auto-score-panel" hidden>
+        <div class="sp-shadow-score-head">
+          <span class="sp-shadow-score-value" id="sp-shadow-score-value">🤖 自动评分 —</span>
+          <span class="sp-shadow-rec-badge" id="sp-shadow-rec-badge">推荐 FSRS 档位：—</span>
+        </div>
+        <div class="sp-shadow-bars" id="sp-shadow-bars">
+          <div class="sp-shadow-bar-row"><span class="sp-shadow-bar-label">音高</span><span class="sp-shadow-bar-track"><span class="sp-shadow-bar-fill sp-shadow-bar-pitch" id="sp-shadow-bar-pitch" style="width:0%"></span></span><span class="sp-shadow-bar-num">0%</span></div>
+          <div class="sp-shadow-bar-row"><span class="sp-shadow-bar-label">节奏</span><span class="sp-shadow-bar-track"><span class="sp-shadow-bar-fill sp-shadow-bar-rhythm" id="sp-shadow-bar-rhythm" style="width:0%"></span></span><span class="sp-shadow-bar-num">0%</span></div>
+        </div>
+        <div class="sp-shadow-rate-row" id="sp-shadow-rate-row" role="group" aria-label="FSRS 1~4 评分（推荐档位已自动高亮，可点击覆盖）">
+          <button type="button" class="sp-shadow-rate-btn" data-rate="1">1 忘 Again</button>
+          <button type="button" class="sp-shadow-rate-btn" data-rate="2">2 难 Hard</button>
+          <button type="button" class="sp-shadow-rate-btn" data-rate="3">3 良 Good</button>
+          <button type="button" class="sp-shadow-rate-btn" data-rate="4">4 易 Easy</button>
+        </div>
+        <p class="sp-shadow-confirm-hint" id="sp-shadow-confirm-hint">已自动高亮推荐档位：可点击其他档位覆盖，稍后自动确认</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="decks" class="hidden"><!-- P2-2 词书中心（sidepanel.js 渲染） --></section>
+
+  <!-- 1.6.4 文章透视面板：难度定级徽章 + N5~N1 比例条 + 本篇高频未学生词表（openRadar 渲染）；
+       1.6.6 新增本篇词表一键导出（CSV 下载 / Markdown 复制，openRadar 渲染后生效） -->
+  <section id="radar" class="browse hidden">
+    <div class="browse-top">
+      <button class="btn ghost" id="btn-radar-back">← 返回生词本</button>
+      <div class="browse-tabs"><span class="chip active">📡 文章透视</span></div>
+      <div class="radar-export-group">
+        <button class="btn ghost radar-export-btn" id="btn-export-article-csv" title="把本篇词表导出为 CSV 文件（含口语智能定级分类）">📥 导出 CSV 词表</button>
+        <button class="btn ghost radar-export-btn" id="btn-export-article-md" title="把本篇词表以 Markdown 表格复制到剪贴板">📋 复制 Markdown 词表</button>
+      </div>
+    </div>
+    <div id="radar-body" class="radar-body"></div>
+    <!-- v1.7.0（Round20 分工C）⚡ 批量入库结果反馈徽标：batchSaveRadarWords 完成后写入
+         「新增 X · 更新 Y · Zms」；独立于 #radar-body 防重扫 openRadar(true) 清空（默认隐藏） -->
+    <div id="radar-batch-save-status" class="radar-batch-save-status hidden" role="status"></div>
+    <!-- v1.7.1（Round21 分工C）上次批量入库摘要持久化回显行（闭环 NS-4）：侧栏初始化、
+         切回文章透视面板、批量入库完成后由 hydrateRadarLastBatchSummary 读取
+         chrome.storage.local 的 jpBatchSaveLastSummary 渲染（「上次批量入库：新增 X 词 /
+         更新 Y 词（耗时 Zms）」；无记录时显示「暂无记录」） -->
+    <div id="radar-last-batch-summary" class="radar-last-batch-summary" role="status" data-has-summary="0">上次批量入库：暂无记录</div>
+    <!-- 1.6.7 句型分布雷达：renderRadar 填充 📐 复合句型统计徽标与 N1~N4 句型明细胶囊 -->
+    <div id="article-grammar-breakdown" class="article-grammar-breakdown"></div>
+  </section>
+
+  <!-- v1.8.0（Round 30）📺 实时字幕与精听台词本（live-transcript.js 控制器）：
+       Port jp-live-transcript 实时接收直播/视频台词；rAF 8fps 底部流式预览 + 250 DOM 节点滑动窗口；
+       支持回看锁屏点词（BUBBLE_MARK_KNOWN）、lemma 生词高亮筛选与 BATCH_SAVE_WORDS、
+       点播时间戳跳转 / 单句 AB 精听 / 双波形跟读评分、以及行尾 🃏 一键 Anki 制卡。 -->
+  <section id="transcript" class="browse hidden">
+    <div class="browse-top">
+      <button class="btn ghost" id="btn-transcript-back">← 返回生词本</button>
+      <div class="lt-head-status">
+        <span class="lt-engine-badge" id="lt-engine-badge" data-tone="idle">待命</span>
+        <button type="button" class="btn tiny primary" id="btn-lt-asr-toggle">🎙️ 开启转写</button>
+      </div>
+    </div>
+
+    <!-- Offscreen SODA 触发 800ms 隐藏视图限制时，提示在可见侧栏内一键接管识别 -->
+    <div class="lt-soda-host-banner hidden" id="lt-soda-host-banner">
+      <span>🎙️ 后台音频需可见宿主授权：</span>
+      <button type="button" class="btn tiny primary" id="btn-lt-soda-takeover">在侧栏内接管本地 SODA 识别</button>
+    </div>
+
+    <div class="lt-toolbar" id="lt-filter-bar">
+      <div class="lt-chips">
+        <button type="button" class="chip active" id="lt-chip-all" data-lt-filter="all">全部 0</button>
+        <button type="button" class="chip" id="lt-chip-vocab" data-lt-filter="vocab">🌟 生词命中 0</button>
+        <button type="button" class="chip" id="lt-chip-hard" data-lt-filter="hard">🔥 本场新难词 0</button>
+      </div>
+      <button type="button" class="btn tiny" id="btn-lt-batch-save" disabled title="将本场未掌握的新难词一键批量入库（BATCH_SAVE_WORDS）">⚡ 批量入库</button>
+    </div>
+
+    <!-- 回看锁定悬浮提示条：向上滚动或悬停/查词时锁定视口不乱跳 -->
+    <div class="lt-follow-banner hidden" id="lt-follow-banner" role="status">
+      <span>⬇ 直播继续 · 新到 <b id="lt-missed-count">0</b> 句</span>
+      <button type="button" class="btn tiny primary" id="btn-lt-catchup">追平</button>
+    </div>
+
+    <div class="lt-cue-viewport" id="lt-cue-viewport">
+      <div class="lt-empty-hint" id="lt-empty-hint">
+        📺 正在等待直播/视频实时字幕…<br/>
+        <span class="sub">有原生字幕的视频自动同步至此；无字幕直播可点击右上角「🎙️ 开启转写」（MLX :8090 / 本地 SODA）。</span>
+      </div>
+      <div class="lt-cue-list" id="lt-cue-list"></div>
+      <div class="lt-partial-row hidden" id="lt-partial-row" aria-live="polite"></div>
+    </div>
+
+    <!-- 原地展开的点词释义迷你卡（不中断后台直播流） -->
+    <div class="lt-word-card hidden" id="lt-word-card">
+      <div class="lt-wc-head">
+        <strong class="lt-wc-word" id="lt-wc-word"></strong>
+        <span class="lt-wc-kana" id="lt-wc-kana"></span>
+        <button type="button" class="icon-btn lt-wc-icon" id="btn-lt-wc-speak" title="朗读">🔊</button>
+        <button type="button" class="btn ghost tiny" id="btn-lt-wc-close" title="收起">✕</button>
+      </div>
+      <p class="lt-wc-meaning" id="lt-wc-meaning"></p>
+      <div class="lt-wc-actions">
+        <button type="button" class="btn tiny primary" id="btn-lt-wc-save">★ 收藏生词</button>
+        <button type="button" class="btn tiny" id="btn-lt-wc-known" title="标记为已认识（BUBBLE_MARK_KNOWN），不再标生词">✓ 标为已会</button>
+      </div>
+    </div>
+
+    <!-- 台词行内原声影子跟读双波形抽屉 -->
+    <div class="lt-shadow-drawer hidden" id="lt-shadow-drawer">
+      <div class="lt-shadow-head">
+        <button type="button" class="btn tiny primary" id="btn-lt-shadow-record">🎙️ 开始跟读</button>
+        <button type="button" class="btn tiny" id="btn-lt-shadow-replay">▶️ 回放原声</button>
+        <span class="shadowing-score-badge hidden" id="lt-shadow-score-badge">—</span>
+        <button type="button" class="btn ghost tiny" id="btn-lt-shadow-close">✕</button>
+      </div>
+      <canvas id="lt-shadow-canvas" width="320" height="72"></canvas>
+    </div>
+
+    <p class="sub lt-status-line" id="lt-status-line"></p>
+  </section>
+
+  <script type="module" src="practice.js"></script>
+  <script type="module" src="sidepanel.js"></script>
+  <script type="module" src="live-transcript.js"></script>
+</body>
+</html>

@@ -1,0 +1,557 @@
+/* P2-3 题型练习（practice.js 自渲染）；配色复用 sidepanel.css 的 CSS 变量 */
+
+.prac-wrap { padding: 14px 16px 28px; max-width: 560px; margin: 0 auto; }
+
+.prac-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.prac-prog { color: var(--sub); font-size: 12px; white-space: nowrap; }
+
+.prac-title { margin: 4px 0 2px; font-size: 18px; font-weight: 600; }
+.prac-sub { color: var(--sub); font-size: 12px; margin: 0 0 14px; }
+.prac-tip { color: var(--sub); font-size: 13px; margin: 6px 0; }
+
+.prac-menu { display: flex; flex-direction: column; gap: 8px; }
+.prac-menu .btn { padding: 10px 12px; font-size: 13px; text-align: left; }
+
+.prac-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  animation: prEnter .22s ease-out;
+}
+@keyframes prEnter { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+.prac-type {
+  display: inline-block;
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  padding: 2px 10px;
+  margin: 0 0 8px;
+}
+
+.prac-word-row { display: flex; align-items: center; gap: 10px; }
+.prac-word { margin: 2px 0; font-size: 26px; font-weight: 600; }
+.prac-kana { color: var(--sub); font-size: 13px; margin: 0 0 4px; }
+
+.prac-listen-row { display: flex; align-items: center; gap: 10px; margin: 4px 0 2px; }
+.icon-btn.big { width: 42px; height: 42px; font-size: 20px; }
+
+/* 选择题选项：2×2 */
+.prac-opts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+.prac-opt {
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  line-height: 1.5;
+}
+.prac-opt:hover:not(:disabled) { border-color: var(--accent); }
+.prac-opt:disabled { cursor: default; }
+.prac-opt.is-right {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #fff;
+  animation: prPop .28s ease-out;
+}
+.prac-opt.is-wrong {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+  animation: prShake .3s ease-out;
+}
+@keyframes prPop { from { transform: scale(.96); } to { transform: none; } }
+@keyframes prShake {
+  0%, 100% { transform: none; }
+  25% { transform: translateX(-3px); }
+  75% { transform: translateX(3px); }
+}
+
+/* 输入题（假名拼写 / 例句填空） */
+.prac-input {
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 16px;
+  font-family: inherit;
+}
+.prac-input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.prac-actions { display: flex; gap: 8px; margin-top: 10px; }
+.prac-fb { min-height: 20px; font-size: 13px; margin: 10px 0 0; }
+.prac-fb.ok { color: var(--ok); }
+.prac-fb.no { color: var(--danger); }
+
+/* 例句填空 */
+.prac-cloze { font-size: 16px; line-height: 1.9; margin: 4px 0; }
+.prac-z { color: var(--sub); font-size: 12px; margin: 0 0 4px; }
+
+/* 判分闪烁（整卡描边） */
+.prac-card.flash-right { animation: prFlashOk .7s ease-out; }
+.prac-card.flash-wrong { animation: prFlashNo 1.2s ease-out; }
+@keyframes prFlashOk { 0% { box-shadow: 0 0 0 3px var(--ok); } 100% { box-shadow: none; } }
+@keyframes prFlashNo { 0% { box-shadow: 0 0 0 3px var(--danger); } 100% { box-shadow: none; } }
+
+/* 小结 */
+.prac-summary { text-align: center; }
+.prac-summary .prac-menu { margin-top: 12px; }
+.prac-stats { display: flex; justify-content: center; gap: 18px; margin: 10px 0 4px; }
+.prac-stat { font-size: 14px; color: var(--sub); }
+.prac-stat b { font-size: 20px; color: var(--ink); margin-left: 2px; }
+.prac-stat.ok b { color: var(--ok); }
+.prac-stat.no b { color: var(--danger); }
+
+/* —— 1.6.1 已知词角标（题面题型标签右侧的小徽章，纯展示） —— */
+.prac-known {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 10.5px;
+  font-style: normal;
+  color: var(--sub);
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 8px;
+  vertical-align: middle;
+}
+
+/* —— 1.6.1 通勤模式（今日队列连续听力）：只显示词+假名，呼吸光圈提示在播 —— */
+.prac-commute { text-align: center; }
+.prac-commute .prac-word { margin: 10px 0 2px; font-size: 32px; }
+.prac-commute .prac-kana { font-size: 15px; }
+.prac-commute.is-speaking { animation: prBreathe 1.8s ease-in-out infinite; }
+@keyframes prBreathe {
+  0%, 100% { box-shadow: none; }
+  50% { box-shadow: 0 0 0 4px var(--accent-soft); }
+}
+.prac-commute .prac-actions { justify-content: center; }
+
+/* —— 1.6.3 第五题型「主动输出（output）」—— */
+/* 罗马字实时预览行（↪ 转换后的假名） */
+.prac-romaji { min-height: 16px; font-size: 13px; color: var(--accent); margin: 4px 0 0; }
+/* 降级默写卡的词性小徽章 */
+.prac-out-pos {
+  display: inline-block;
+  font-size: 11px;
+  font-style: normal;
+  color: #8a6d1a;
+  background: #fdf1dc;
+  border-radius: 999px;
+  padding: 1px 8px;
+  margin: 0 0 6px;
+}
+@media (prefers-color-scheme: dark) {
+  .prac-out-pos { color: #d4b96a; background: #3a3223; }
+}
+
+/* —— 暗色模式（跟随系统；变量由 sidepanel.css 统一翻转，这里只补对比度） —— */
+@media (prefers-color-scheme: dark) {
+  .prac-card { background: #20202a; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); }
+  .prac-opt { background: #262631; }
+  .prac-opt:hover:not(:disabled) { background: #2c2c3a; border-color: #4a4a8a; }
+  .prac-opt.is-right { color: #16161d; }
+  .prac-opt.is-wrong { color: #fff; }
+  .prac-input { background: #17171e; }
+  .prac-card.flash-right { animation-name: prFlashOkD; }
+  .prac-card.flash-wrong { animation-name: prFlashNoD; }
+}
+@keyframes prFlashOkD { 0% { box-shadow: 0 0 0 3px rgba(76, 208, 103, 0.55); } 100% { box-shadow: none; } }
+@keyframes prFlashNoD { 0% { box-shadow: 0 0 0 3px rgba(255, 118, 118, 0.5); } 100% { box-shadow: none; } }
+
+/* —— 1.6.4 🎙️ 真人原声徽标（听音辨词题 / 通勤模式；词条带原声切片时展示） —— */
+.prac-clip-badge {
+  display: inline-block;
+  font-style: normal;
+  font-size: 11px;
+  color: #3b5bdb;
+  background: #e7f0ff;
+  border-radius: 999px;
+  padding: 1px 8px;
+  margin-left: 6px;
+  vertical-align: 1px;
+}
+@media (prefers-color-scheme: dark) {
+  .prac-clip-badge { color: #91a7ff; background: #2a3454; }
+}
+
+/* ===== v1.6.9 第六题型「原声影子跟读（shadowing_pronunciation）」
+   （Round19 分工C，冻结协议 §2.3 契约8 + §2.4 DOM 锚点）=====
+   录音按钮双态（开始/结束/重录）、S/A/B/C 四档评分徽章、虚线框跟读交互面板 */
+.practice-shadowing-setup { margin: 12px 0 4px; padding: 0 2px; }
+.practice-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--sub);
+  cursor: pointer;
+  user-select: none;
+  line-height: 1.6;
+}
+.practice-mode-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: #4263eb; flex: none; }
+.practice-shadowing-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px dashed #adb5bd;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(66, 99, 235, 0.05), rgba(66, 99, 235, 0.02));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.practice-shadowing-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.practice-shadowing-record-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  color: #fff;
+  background: linear-gradient(135deg, #4263eb, #3b5bdb);
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(66, 99, 235, 0.28);
+}
+.practice-shadowing-record-btn:active { transform: scale(0.97); }
+.practice-shadowing-score-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--sub);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.practice-shadowing-score-badge.shadowing-grade-s,
+.practice-shadowing-grade-s { background: #d3f9d8; color: #2b8a3e; border-color: #8ce99a; }
+.practice-shadowing-grade-a { background: #e7f5ff; color: #1971c2; border-color: #a5d8ff; }
+.practice-shadowing-grade-b { background: #fff3bf; color: #a37414; border-color: #ffe066; }
+.practice-shadowing-grade-c { background: #ffe3e3; color: #c92a2a; border-color: #ffc9c9; }
+@media (prefers-color-scheme: dark) {
+  .practice-shadowing-box { border-color: #4a4a58; background: rgba(66, 99, 235, 0.10); }
+  .practice-mode-row { color: #a9aab6; }
+  .practice-shadowing-record-btn { background: linear-gradient(135deg, #4c6ef5, #3b5bdb); }
+  .practice-shadowing-score-badge { background: #262631; color: #a9aab6; border-color: #3a3a48; }
+  .practice-shadowing-grade-s { background: #2b3d2f; color: #8ce99a; border-color: #3f5a45; }
+  .practice-shadowing-grade-a { background: #1c3d5a; color: #74c0fc; border-color: #2f5f83; }
+  .practice-shadowing-grade-b { background: #3a3223; color: #d4b96a; border-color: #5c4f1f; }
+  .practice-shadowing-grade-c { background: #4a2528; color: #ff8787; border-color: #6b3438; }
+}
+
+/* ⌨️ v1.7.0（Round20 分工C）第六题型键盘快捷键提示条（.shadowing-kbd-hints）
+   契约：渲染于 #practice-shadowing-box 内，含 [R] 开始/停止录音 · [P] 重播原声 ·
+   [1-4] 评分 · [Enter] 下一题；命中命令时对应 data-kbd 项加 .is-active 高亮激活态 */
+.shadowing-kbd-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 8px 0 2px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--sub, #666);
+  background: var(--soft, rgba(0, 0, 0, 0.04));
+  border: 1px dashed var(--line, #ddd);
+  border-radius: 8px;
+  user-select: none;
+}
+.shadowing-kbd-hints kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 1px 6px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  color: #3b5bdb;
+  background: #fff;
+  border: 1px solid #b6c0e4;
+  border-bottom-width: 2px;
+  border-radius: 5px;
+}
+.shadowing-kbd-hints .shadowing-kbd-sep { opacity: 0.5; }
+.shadowing-kbd-hints .shadowing-kbd-item { display: inline-flex; align-items: center; gap: 4px; }
+.shadowing-kbd-hints .shadowing-kbd-item.is-active kbd {
+  color: #fff;
+  background: #3b5bdb;
+  border-color: #3b5bdb;
+  transform: scale(1.06);
+  transition: transform 0.12s ease;
+}
+@media (prefers-color-scheme: dark) {
+  .shadowing-kbd-hints { color: #a9aab6; background: #262631; border-color: #3a3a48; }
+  .shadowing-kbd-hints kbd { color: #91a7ff; background: #1c1c26; border-color: #41416b; }
+  .shadowing-kbd-hints .shadowing-kbd-item.is-active kbd { color: #fff; background: #4c6ef5; border-color: #4c6ef5; }
+}
+
+/* ⚖️ v1.7.1（Round21 分工C）强化练习「今日错题本（Mistake Log）」专属二刷
+   契约（冻结协议 §2.2 / §2.5）：#practice-mistake-count-badge 徽标（jpPracticeMistakeLog
+   词数，0 词隐藏）+ #practice-retry-mistakes-btn「↻ 仅二刷今日错题」小结区按钮 +
+   .prac-mistake-mark 题面「错题二刷」标记；二刷答对 GOOD/EASY 自动消解出本 */
+.practice-mistake-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 8px;
+}
+.practice-mistake-count-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #a61e4d;
+  background: #fff0f6;
+  border: 1px solid #fcc2d7;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.practice-mistake-count-badge.hidden { display: none; }
+.practice-retry-mistakes-btn {
+  color: #a61e4d;
+  border-color: #fcc2d7;
+}
+.practice-retry-mistakes-btn:hover { background: #fff0f6; }
+.practice-retry-mistakes-btn.hidden { display: none; }
+/* 📤 v1.7.2（Round22 分工C）错题本导出（TSV/CSV）按钮 + 状态回显
+   契约（冻结协议 §2.5）：#practice-export-mistakes-btn 导出按钮（青碧色，数据出站语系）+
+   #practice-mistake-export-status 状态回显（「已导出 N 条错题（TSV/CSV）」/「上次导出：…」）；
+   摘要持久化 jpMistakeLastExportSummary（practice.js 写端 / sidepanel.js hydrate 读端） */
+.practice-export-mistakes-btn {
+  color: #0b7285;
+  border-color: #99e9f2;
+}
+.practice-export-mistakes-btn:hover { background: #e3fafc; }
+.practice-mistake-export-status {
+  font-size: 12px;
+  color: #5f6470;
+  white-space: nowrap;
+}
+.prac-mistake-mark {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 600;
+  color: #a61e4d;
+  background: #fff0f6;
+  border: 1px solid #fcc2d7;
+  border-radius: 999px;
+  vertical-align: 1px;
+}
+@media (prefers-color-scheme: dark) {
+  .practice-mistake-row { gap: 8px; }
+  .practice-mistake-count-badge { color: #fcc2d7; background: #3f2231; border-color: #6b344c; }
+  .practice-retry-mistakes-btn { color: #fcc2d7; border-color: #6b344c; }
+  .practice-retry-mistakes-btn:hover { background: #3f2231; }
+  .prac-mistake-mark { color: #fcc2d7; background: #3f2231; border-color: #6b344c; }
+  .practice-export-mistakes-btn { color: #99e9f2; border-color: #0b5a6b; }
+  .practice-export-mistakes-btn:hover { background: #123b46; }
+  .practice-mistake-export-status { color: #a9aab6; }
+}
+
+/* ===== v1.7.5（Round25 分工C）#sp-shadow-auto-score-panel 跟读自动评分面板 =====
+   practice.js prShadowRenderScorePanel 动态渲染（确认窗内可点击覆盖推荐档位）；
+   分项数据源 scoreShadowingWaveformSample（音高/节奏 0~100 分项条），档位推荐
+   recommendFsrsRatingFromShadowScore（推荐档位 is-recommended 自动高亮）。 */
+.sp-shadow-auto-score-panel {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border: 1px solid #d0d7e2;
+  border-radius: 10px;
+  background: #f8f9fc;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sp-shadow-score-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sp-shadow-score-value {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1c2b4a;
+  white-space: nowrap;
+}
+.sp-shadow-rec-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  color: #2b8a3e;
+  background: #ebfbee;
+  border: 1px solid #b2f2bb;
+  white-space: nowrap;
+}
+.sp-shadow-bars { display: flex; flex-direction: column; gap: 5px; }
+.sp-shadow-bar-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; }
+.sp-shadow-bar-label { flex: none; width: 30px; color: #5f6470; font-weight: 600; }
+.sp-shadow-bar-track {
+  flex: 1 1 auto;
+  height: 8px;
+  border-radius: 999px;
+  background: #e4e8ef;
+  overflow: hidden;
+}
+.sp-shadow-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+.sp-shadow-bar-pitch { background: linear-gradient(90deg, #4263eb, #15aabf); }
+.sp-shadow-bar-rhythm { background: linear-gradient(90deg, #f76707, #40c057); }
+.sp-shadow-bar-num { flex: none; width: 36px; text-align: right; color: #5f6470; font-variant-numeric: tabular-nums; }
+.sp-shadow-rate-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sp-shadow-rate-btn {
+  flex: 1 1 auto;
+  border: 1px solid #d0d7e2;
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  color: #3b4256;
+  background: #fff;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sp-shadow-rate-btn:hover { border-color: #4263eb; color: #4263eb; }
+.sp-shadow-rate-btn.is-recommended {
+  color: #2b8a3e;
+  border-color: #8ce99a;
+  background: #ebfbee;
+  box-shadow: 0 0 0 2px rgba(140, 233, 154, 0.35);
+}
+.sp-shadow-rate-btn.is-recommended::after { content: '★推荐'; margin-left: 4px; font-size: 10.5px; }
+.sp-shadow-rate-btn.is-chosen {
+  color: #fff;
+  border-color: #3b5bdb;
+  background: linear-gradient(135deg, #4263eb, #3b5bdb);
+}
+.sp-shadow-rate-btn:disabled { cursor: default; opacity: 0.75; }
+.sp-shadow-confirm-hint { margin: 0; font-size: 11px; color: #8a919f; line-height: 1.5; }
+@media (prefers-color-scheme: dark) {
+  .sp-shadow-auto-score-panel { border-color: #3a3a48; background: #22222c; }
+  .sp-shadow-score-value { color: #e9ecef; }
+  .sp-shadow-rec-badge { color: #8ce99a; background: #2b3d2f; border-color: #3f5a45; }
+  .sp-shadow-bar-label, .sp-shadow-bar-num { color: #a9aab6; }
+  .sp-shadow-bar-track { background: #32323e; }
+  .sp-shadow-rate-btn { color: #c9cdd6; border-color: #3a3a48; background: #2a2a35; }
+  .sp-shadow-rate-btn:hover { border-color: #74c0fc; color: #74c0fc; }
+  .sp-shadow-rate-btn.is-recommended { color: #8ce99a; border-color: #3f5a45; background: #2b3d2f; }
+  .sp-shadow-rate-btn.is-chosen { color: #fff; border-color: #4c6ef5; background: linear-gradient(135deg, #4c6ef5, #3b5bdb); }
+  .sp-shadow-confirm-hint { color: #6f7480; }
+}
+
+/* ===== v1.7.6（Round26 分工C）#practice-sync-queue-badge 待同步队列微标 =====
+   两态视觉语义：data-tone=queued 离线待同步（琥珀）/ data-tone=conflict 冲突待决（红）。
+   非阻塞微标：GET_SYNC_STATUS 端点缺席（Track A 未合流）自动隐藏；恢复后自动重查刷新。 */
+.practice-sync-queue-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.practice-sync-queue-badge[data-tone="queued"] {
+  color: #9a6700;
+  background: #fff7e6;
+  border: 1px solid #f0d9a8;
+}
+.practice-sync-queue-badge[data-tone="conflict"] {
+  color: #c92a2a;
+  background: #fdecec;
+  border: 1px solid #f5c2c2;
+}
+.practice-sync-queue-badge.hidden { display: none; }
+@media (prefers-color-scheme: dark) {
+  .practice-sync-queue-badge[data-tone="queued"] { color: #f0c674; background: #3a2f14; border-color: #5a4a1e; }
+  .practice-sync-queue-badge[data-tone="conflict"] { color: #ff8787; background: #3d1919; border-color: #5c2525; }
+}
+
+/* ===== v1.7.7（Round27 分工C）#practice-remediation-card-banner FSRS 自适应强化转卡横幅 =====
+   练习结算页（#practice-remediation-card-banner）：高频错题 × 跟读音调核失配联合评分结果
+   展示 + 一键入队；高优先候选数 >0 时走琥珀强调（data-priority-high-count），已入队转绿。 */
+.practice-remediation-card-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  background: #eef4ff;
+  border: 1px solid #c3d7f5;
+  color: #1c64d9;
+}
+.practice-remediation-card-banner.hidden { display: none; }
+.practice-remediation-card-banner[data-priority-high-count]:not([data-priority-high-count="0"]) {
+  background: #fff7e6;
+  border-color: #f0d9a8;
+  color: #9a6700;
+}
+.practice-remediation-card-banner[data-added-count] {
+  background: #e6f7f0;
+  border-color: #b7e4cf;
+  color: #0c7a43;
+}
+.practice-remediation-text { min-width: 0; overflow-wrap: anywhere; }
+.practice-remediation-add-btn { flex: none; font-size: 12px; padding: 4px 10px; }
+.practice-remediation-status { min-width: 0; font-size: 12px; opacity: 0.85; overflow-wrap: anywhere; }
+@media (prefers-color-scheme: dark) {
+  .practice-remediation-card-banner { background: #14203d; border-color: #24365f; color: #8ab4f8; }
+  .practice-remediation-card-banner[data-priority-high-count]:not([data-priority-high-count="0"]) {
+    background: #3a2f14; border-color: #5a4a1e; color: #f0c674;
+  }
+  .practice-remediation-card-banner[data-added-count] { background: #10261d; border-color: #1d4a37; color: #63e6a9; }
+}
+
+/* ===== v1.7.8（Round28 分工C）#practice-weak-mora-boost-tag 跟读顽固弱拍联动强化标记 =====
+   位于转卡横幅之后，紫罗兰强调（顽固弱拍 = 连续 ≥2 次失配莫拉，Track B 弱拍口径联动）；
+   hidden 显隐由 loadPracticeWeakMoraBoost 控制，亮/暗双主题。 */
+.practice-weak-mora-boost-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  background: #f3f0ff;
+  border: 1px solid #d9d0f7;
+  color: #6741d9;
+}
+.practice-weak-mora-boost-tag[hidden] { display: none; }
+@media (prefers-color-scheme: dark) {
+  .practice-weak-mora-boost-tag { background: #252043; border-color: #3d3666; color: #b197fc; }
+}

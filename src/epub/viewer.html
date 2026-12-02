@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>ePub 阅读器 · 日语划词翻译</title>
+  <!-- v1.6.7：三舱公共导航样式统一收拢至 ../common/hub-nav.css（viewer.js 检测到本 link 后跳过动态注入） -->
+  <link rel="stylesheet" href="../common/hub-nav.css" />
+  <link rel="stylesheet" href="viewer.css" />
+</head>
+<body>
+  <!-- v1.6.6 三大学习舱统一导航壳层（与 __JP_MEDIA_PLAYER__.renderUniversalHubNav('epub') 输出一致，加载后幂等重写）；
+       v1.7.6（Round 26 分工B）新增 #hub-sync-badge 三舱通用同步状态胶囊（GET_SYNC_STATUS 实时刷新，
+       is-synced / is-syncing / is-offline-queued / is-conflict 四态，样式收拢于 ../common/hub-nav.css） -->
+  <nav id="universal-hub-nav" class="universal-hub-nav" aria-label="本地学习中心导航"><span class="hub-nav-brand">📚 本地沉浸学习中心</span><span class="hub-nav-links"><a href="../media/player.html" class="hub-nav-item" data-hub="media">🎬 影音与播客舱</a><a href="../pdf/viewer.html" class="hub-nav-item" data-hub="pdf">📄 PDF 阅读舱</a><a href="../epub/viewer.html" class="hub-nav-item active" data-hub="epub">📖 ePub 电子书舱</a></span><span id="hub-sync-badge" class="hub-sync-badge" hidden></span><span class="hub-nav-hint">Alt+1 / 2 / 3 快速切舱</span></nav>
+  <header id="bar">
+    <button id="btn-open" class="tbtn" type="button">打开本地 ePub</button>
+    <input id="file-input" type="file" accept="application/epub+zip,.epub" hidden />
+    <div class="title" id="doc-title">ePub 阅读器</div>
+    <select id="toc" hidden></select>
+    <div class="spacer"></div>
+    <span id="load-state"></span>
+    <button id="font-minus" class="tbtn" type="button">A−</button>
+    <button id="font-plus" class="tbtn" type="button">A+</button>
+    <!-- v1.7.3（Round23 分工C）三舱快捷键配置包共享 + 错题本联动（冻结协议 §2.3/§4.3 Track C 任务2）：
+         ⬆️/⬇️ 读写 jpMediaCustomShortcuts（Schema jp-media-shortcuts-v1，与影音舱/PDF 舱互通）；
+         ⚖️ 从当前选中词条一键加入/移出 jpPracticeMistakeLog，状态实时回显 #epub-mistake-status -->
+    <button id="epub-shortcuts-export-btn" class="tbtn" type="button" title="导出三舱共享快捷键配置包（jp-media-shortcuts-v1 JSON，与影音舱/PDF 舱互通）">⬆️ 导出配置</button>
+    <button id="epub-shortcuts-import-btn" class="tbtn" type="button" title="导入三舱共享快捷键配置包（校验 Schema 后写入 jpMediaCustomShortcuts）">⬇️ 导入配置</button>
+    <button id="epub-mistake-toggle-btn" class="tbtn" type="button" title="把当前选中（双击）词条一键加入/移出错题本（jpPracticeMistakeLog）">⚖️ 错题</button>
+    <span id="epub-mistake-status" title="当前词条错题本在册状态（查词/选词后实时回显）">未在册</span>
+    <!-- v1.7.4（Round24 分工C）长难句从句树 SVG 悬浮预览（冻结协议 §2.4 Track C 契约4）：
+         🌳 划选长难句后实时渲染矢量从句树浮层（#epub-syntax-preview-popover → #epub-syntax-preview-svg-host），
+         一键导出自包含纯矢量 .svg 卡片（#epub-syntax-export-svg-btn） -->
+    <button id="epub-syntax-preview-btn" class="tbtn" type="button" title="划选日文长难句后实时预览矢量从句树（buildSentenceClauseTree + exportSyntaxTreeSvgMarkup）">🌳 从句树</button>
+  </header>
+  <!-- v1.7.4（Round24 分工C）从句树 SVG 悬浮预览浮层（划选长难句 → 🌳 按钮触发；暗色主题与 SVG 卡片底色一致）。
+       v1.7.5（Round25 分工C）新增一键跟读：#epub-syntax-shadow-btn 对当前从句树原句发起跟读录音
+       （三级无感降级，无麦克风/无头环境走确定性演示波形）+ #epub-syntax-shadow-result 评分结果胶囊
+       （scoreShadowingWaveformSample 分项评分 + recommendFsrsRatingFromShadowScore 推荐档位） -->
+  <div id="epub-syntax-preview-popover" hidden>
+    <div class="syntax-preview-head">
+      <span id="epub-syntax-preview-title">🌳 从句树预览</span>
+      <span class="syntax-preview-spacer"></span>
+      <button id="epub-syntax-shadow-btn" class="tbtn" type="button" title="对当前从句树原句一键跟读：录音比对自动评分并给出推荐练习建议（无麦克风环境自动演示波形）">🎙️ 跟读</button>
+      <span id="epub-syntax-shadow-result" class="syntax-shadow-result" hidden title="跟读评分结果胶囊（综合分 + 音高/节奏分项 + 推荐 FSRS 档位）">—</span>
+      <!-- v1.7.7（Round 27 分工B）：莫拉调核命中率胶囊（参考 vs 跟读逐拍高低调一致占比，
+           alignShadowMoraPitchContour 内核）+ 底噪校准环境档案指示器（样式收拢 ../common/hub-nav.css） -->
+      <span id="epub-mora-feedback-pill" class="hub-mora-feedback-pill" hidden title="莫拉调核命中率：参考与跟读逐拍高低调判定一致的有声拍占比（≥85% 优 / ≥60% 中 / <60% 弱）"></span>
+      <!-- v1.7.8（Round 28 分工B）：连读自然度与跟读进步趋势胶囊（样式收拢 ../common/hub-nav.css） -->
+      <span id="epub-sandhi-trend-pill" class="hub-sandhi-trend-pill" hidden title="连读自然度与跟读进步趋势：🎼 连读档位与分数 · 跟读 ↑/→/↓ 趋势（最近 5 次）"></span>
+      <!-- v1.7.9（Round 29 分工B）：跨句韵律连贯微标（evaluateCrossSentenceProsodyContinuity：
+           句间停顿比 0.8~1.35 / 句首基频重置 ±1.2st / 语速变异系数，2~10 句窗口，
+           hub-prosody-seamless/coherent/segmented/disjointed 四档，样式收拢 ../common/hub-nav.css，
+           与 PDF 舱同构） -->
+      <span id="epub-prosody-continuity-badge" class="hub-prosody-continuity-badge" hidden title="跨句韵律连贯微标：🌀 跨句 <连贯/顺畅/断续/破碎> <分>（n句 · 停顿 p%）（2~10 句窗口）"></span>
+      <span id="epub-noise-profile-pill" class="hub-noise-profile-pill" hidden title="当前底噪校准环境档案（quiet-room / normal-indoor / noisy-commute），超 7 天未校准提示重校准"></span>
+      <button id="epub-syntax-export-svg-btn" class="tbtn" type="button" title="导出当前从句树为自包含纯矢量 SVG 卡片（image/svg+xml，XML 实体转义 + viewBox 规范包装）">⬇️ 导出 SVG</button>
+      <button id="epub-syntax-preview-close-btn" class="tbtn" type="button" title="关闭从句树预览浮层">×</button>
+    </div>
+    <div id="epub-syntax-preview-svg-host"></div>
+    <div id="epub-syntax-shadow-panel" class="syntax-shadow-panel" hidden>
+      <span class="syntax-shadow-bar-label">音高</span><span class="syntax-shadow-bar-track"><span class="syntax-shadow-bar-fill syntax-shadow-bar-pitch" id="epub-syntax-shadow-bar-pitch"></span></span>
+      <span class="syntax-shadow-bar-label">节奏</span><span class="syntax-shadow-bar-track"><span class="syntax-shadow-bar-fill syntax-shadow-bar-rhythm" id="epub-syntax-shadow-bar-rhythm"></span></span>
+    </div>
+    <p id="epub-syntax-preview-status"></p>
+  </div>
+  <main id="scroll">
+    <div id="reader" style="--epub-fs: 17px"></div>
+    <div id="drop-hint">
+      <b>把 .epub 文件拖到这里，或点左上角「打开本地 ePub」</b><br />
+      <span>支持无版权加密（无 DRM）的 epub；双击日文单词查释义、划选翻译、点 ★ 收藏，和网页上完全一样。<br />注意：竖排（縦書き）电子书会以横排显示。</span>
+    </div>
+    <div id="err-card" hidden></div>
+  </main>
+  <!-- 取词气泡/收藏/朗读：与网页共用同一份 content.js（日文判定门照常生效） -->
+  <script src="../content/content.js"></script>
+  <script src="vendor/jszip.min.js"></script>
+  <!-- v1.6.6：统一导航渲染器与 HUB_NAV_CSS（__JP_MEDIA_PLAYER__，autoInit 无 media-player 时静默跳过） -->
+  <script src="../media/player.js"></script>
+  <script type="module" src="viewer.js"></script>
+</body>
+</html>

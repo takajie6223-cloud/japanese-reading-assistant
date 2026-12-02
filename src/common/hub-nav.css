@@ -1,0 +1,546 @@
+/* ============================================================
+   日语划词翻译 v1.6.7（Round 17 分工B）三舱公共导航样式收拢
+   src/common/hub-nav.css —— 「📚 本地沉浸学习中心」统一深色剧院导航壳层
+   被引入方：src/media/player.html / src/pdf/viewer.html / src/epub/viewer.html
+   （三舱 HTML 均以 <link rel="stylesheet" href="../common/hub-nav.css"> 规范引入，
+     player.js / pdf/viewer.js / epub/viewer.js 检测到本 link 后不再动态注入
+     <style id="jp-hub-nav-style">；player.js 仍导出 HUB_NAV_CSS 常量向前兼容旧单测。）
+   选择器族说明：
+   · .hub-nav-item / .hub-nav-item.active / .hub-nav-hint 为 v1.6.6 既有实现选择器
+     （renderUniversalHubNav 输出与三舱静态直出导航使用，旧单测冻结契约）；
+   · .hub-nav-pill / .hub-nav-pill.hub-nav-active / .hub-nav-shortcut 为 v1.6.7
+     冻结契约别名选择器，与前者同规则渲染，供后续渐进迁移。
+   · .universal-hub-nav .hub-sync-badge 为 v1.7.6（Round 26 分工B）新增三舱通用
+     同步状态胶囊（is-synced / is-syncing / is-offline-queued / is-conflict 四态）。
+   ============================================================ */
+
+.universal-hub-nav {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.97), rgba(30, 41, 59, 0.92));
+  border-bottom: 1px solid #2c3a52;
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.universal-hub-nav .hub-nav-brand {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+  letter-spacing: .3px;
+  white-space: nowrap;
+}
+
+.universal-hub-nav .hub-nav-links { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* 胶囊切换项：.hub-nav-item（既有）与 .hub-nav-pill（契约别名）同规则 */
+.universal-hub-nav .hub-nav-item,
+.universal-hub-nav .hub-nav-pill {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 4px 12px;
+  font-size: 12.5px;
+  color: #94a3b8;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid #2c3a52;
+  border-radius: 999px;
+  transition: background .15s, color .15s, border-color .15s;
+  white-space: nowrap;
+}
+
+.universal-hub-nav .hub-nav-item:hover,
+.universal-hub-nav .hub-nav-pill:hover {
+  color: #e2e8f0;
+  border-color: #3d4f70;
+  background: #26334a;
+}
+
+/* 激活态：.hub-nav-item.active（既有）与 .hub-nav-pill.hub-nav-active（契约别名） */
+.universal-hub-nav .hub-nav-item.active,
+.universal-hub-nav .hub-nav-pill.hub-nav-active {
+  color: #bae6fd;
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  font-weight: 600;
+}
+
+/* 快捷键提示：.hub-nav-hint（既有）与 .hub-nav-shortcut（契约别名） */
+.universal-hub-nav .hub-nav-hint,
+.universal-hub-nav .hub-nav-shortcut {
+  margin-left: auto;
+  font-size: 11px;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+/* —— v1.6.7：高对比度无障碍焦点环（键盘 Tab 可见性）—— */
+.universal-hub-nav .hub-nav-pill:focus-visible,
+.universal-hub-nav .hub-nav-item:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+  color: #bae6fd;
+  box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.22);
+}
+
+/* —— v1.6.7：视网膜高分屏 0.5px 细腻边框（2x 及以上 DPR）—— */
+@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 2dppx) {
+  .universal-hub-nav .hub-nav-item,
+  .universal-hub-nav .hub-nav-pill {
+    border-width: 0.5px;
+  }
+  .universal-hub-nav .hub-nav-item.active,
+  .universal-hub-nav .hub-nav-pill.hub-nav-active {
+    border-width: 0.5px;
+  }
+}
+
+/* —— v1.6.7：窄屏响应式（契约口径 720px；提示行隐藏、品牌允许换行）—— */
+@media (max-width: 720px) {
+  .universal-hub-nav { flex-wrap: wrap; gap: 8px; }
+  .universal-hub-nav .hub-nav-hint,
+  .universal-hub-nav .hub-nav-shortcut { display: none; }
+}
+
+/* ============================================================
+   v1.6.8（Round 18 分工B）三舱通用工具栏微浮层 / 常驻倍速胶囊 /
+   快捷键状态气泡 —— 影音舱、PDF 舱、ePub 舱三舱一致的交互反馈
+   ============================================================ */
+
+/* 三舱通用工具栏微浮层面板（字幕样式控制器 / 阅读器快捷操作等共用壳） */
+.hub-popover-panel {
+  position: absolute;
+  z-index: 90;
+  min-width: 224px;
+  padding: 10px 12px;
+  background: rgba(15, 23, 42, 0.97);
+  border: 1px solid #2c3a52;
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  color: #e2e8f0;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.hub-popover-panel[hidden] { display: none; }
+
+/* 常驻倍速胶囊（select / label / 按钮通用底座，页面可覆写配色） */
+.hub-rate-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  font-size: 12px;
+  color: #bae6fd;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid #2c3a52;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .15s, border-color .15s;
+}
+.hub-rate-pill:hover { background: #26334a; border-color: #3d4f70; }
+
+/* ============================================================
+   v1.6.9（Round 19 分工B）三舱通用页签胶囊底座（.hub-tab-pill）
+   首个消费方：影音舱播放列表抽屉「当前列表 / 最近播放」页签
+   （player.css .playlist-tab 负责页面级细化配色，此处仅收拢公共底座）
+   ============================================================ */
+.hub-tab-pill {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: #94a3b8;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid #2c3a52;
+  border-radius: 999px;
+  white-space: nowrap;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.hub-tab-pill:hover { color: #e2e8f0; border-color: #3d4f70; background: #26334a; }
+.hub-tab-pill.active {
+  color: #bae6fd;
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  font-weight: 600;
+}
+.hub-tab-pill:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+/* 三舱统一轻量快捷键状态气泡（字号缩放 / 深浅主题 / 倍速变更等瞬时反馈） */
+.hub-shortcut-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 34px;
+  transform: translateX(-50%) translateY(8px);
+  z-index: 200;
+  padding: 6px 14px;
+  font-size: 12px;
+  color: #bae6fd;
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid #38bdf8;
+  border-radius: 999px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s ease, transform .18s ease;
+  white-space: nowrap;
+}
+.hub-shortcut-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* ============================================================
+   v1.7.0（Round 20 分工B）三舱通用键盘按键徽标（.hub-kbd-badge）
+   首个消费方：影音舱快捷键速查浮层 #media-shortcuts-modal（player.html），
+   供三舱快捷键提示（PDF/ePub 舱后续接入）统一复用。
+   ============================================================ */
+.hub-kbd-badge {
+  display: inline-block;
+  flex: none;
+  padding: 1px 8px;
+  margin: 0 1px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.6;
+  color: #bae6fd;
+  background: rgba(30, 41, 59, 0.92);
+  border: 1px solid #3d4f70;
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* ============================================================
+   v1.7.1（Round 21 分工B）三舱通用自定义键帽微标（.hub-kbd-badge.is-customized）
+   首个消费方：影音舱快捷键重映射面板 #media-shortcuts-custom-list（player.js），
+   用户自定义映射生效时键帽转琥珀色并附 ✎ 角标（供 PDF/ePub 舱后续复用）。
+   ============================================================ */
+.hub-kbd-badge.is-customized {
+  color: #fde047;
+  background: rgba(245, 158, 11, 0.14);
+  border-color: #f59e0b;
+}
+.hub-kbd-badge.is-customized::after {
+  content: "✎";
+  margin-left: 3px;
+  font-size: 9px;
+  font-weight: 400;
+  opacity: 0.85;
+}
+
+/* ============================================================
+   v1.7.2（Round 22 分工B）三舱通用快捷键配置方案导入/导出栏
+   （.hub-shortcut-profile-bar）首个消费方：影音舱快捷键浮层
+   #media-shortcuts-modal 底部 #media-shortcuts-export-btn /
+   #media-shortcuts-import-btn（jp-media-shortcuts-v1 JSON 配置包，
+   供 PDF/ePub 舱快捷键配置栏复用同布局）。
+   ============================================================ */
+.hub-shortcut-profile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed #2c3a52;
+}
+.hub-shortcut-profile-bar .hub-profile-hint {
+  margin-left: auto;
+  min-width: 0;
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* ============================================================
+   v1.7.5（Round 25 分工B）三舱通用跟读评分组件底座
+   首个消费方：影音舱 #media-shadow-record-btn / #media-shadow-score-badge /
+   #ab-shadow-overlay-canvas（player.css 负责页面级配色细化）；
+   侧栏强化练习第六题型与 PDF/ePub 舱从句树例句跟读入口复用同底座。
+   · .hub-shadow-record-pill   跟读录音胶囊（.is-recording 红色脉动录音状态）
+   · .hub-shadow-score-badge   评分结果徽章（琥珀评分语系）
+   · .hub-shadow-overlay-canvas 原声/跟读双轨波形重叠画布底座
+   ============================================================ */
+.hub-shadow-record-pill {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: #fecaca;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  border-radius: 999px;
+  white-space: nowrap;
+  transition: background .15s, border-color .15s;
+}
+.hub-shadow-record-pill:hover {
+  color: #fff;
+  background: rgba(248, 113, 113, 0.14);
+  border-color: #f87171;
+}
+.hub-shadow-record-pill.is-recording {
+  color: #fff;
+  background: rgba(239, 68, 68, 0.28);
+  border-color: #ef4444;
+  animation: hubShadowRecPulse 1.2s ease-in-out infinite;
+}
+@keyframes hubShadowRecPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.45); }
+  50% { box-shadow: 0 0 0 7px rgba(239, 68, 68, 0.12); }
+}
+.hub-shadow-score-badge {
+  display: inline-block;
+  padding: 2px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fde68a;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.hub-shadow-score-badge[hidden] { display: none; }
+.hub-shadow-overlay-canvas {
+  display: block;
+  width: 100%;
+  max-width: 600px;
+  background: rgba(2, 6, 23, 0.8);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  border-radius: 8px;
+}
+.hub-shadow-overlay-canvas[hidden] { display: none; }
+
+/* ============================================================
+   v1.7.6（Round 26 分工B）三舱通用同步状态胶囊（.hub-sync-badge）
+   首个消费方：三舱统一导航 .universal-hub-nav 内 #hub-sync-badge
+   （影音舱 / PDF 阅读舱 / ePub 阅读舱启动与状态变更时经 GET_SYNC_STATUS
+     实时刷新，消除多端同步「盲操作」）。
+   四态视觉语义（由 player.js / viewer.js 切换单一状态类）：
+   · .is-synced        已同步（翠绿 #34d399）
+   · .is-syncing       同步中（天青 #38bdf8 + 脉动光点动画）
+   · .is-offline-queued 离线待同步（琥珀 #f59e0b）
+   · .is-conflict      同步冲突（红 #ef4444）
+   无状态类（hidden 或中性态）保持石板灰，不喧宾夺主。
+   状态点 .hub-sync-badge::before 指示灯随状态类着色。
+   ============================================================ */
+.universal-hub-nav .hub-sync-badge {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 3px 10px;
+  font-size: 11px;
+  color: #94a3b8;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid #2c3a52;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: help;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.universal-hub-nav .hub-sync-badge::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #64748b;
+  transition: background .15s;
+}
+.universal-hub-nav .hub-sync-badge[hidden] { display: none; }
+.universal-hub-nav .hub-sync-badge.is-synced {
+  color: #a7f3d0;
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(52, 211, 153, 0.10);
+}
+.universal-hub-nav .hub-sync-badge.is-synced::before { background: #34d399; }
+.universal-hub-nav .hub-sync-badge.is-syncing {
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.10);
+}
+.universal-hub-nav .hub-sync-badge.is-syncing::before {
+  background: #38bdf8;
+  animation: hubSyncDotPulse 1.1s ease-in-out infinite;
+}
+.universal-hub-nav .hub-sync-badge.is-offline-queued {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.10);
+}
+.universal-hub-nav .hub-sync-badge.is-offline-queued::before { background: #f59e0b; }
+.universal-hub-nav .hub-sync-badge.is-conflict {
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.12);
+  font-weight: 600;
+}
+.universal-hub-nav .hub-sync-badge.is-conflict::before { background: #ef4444; }
+@keyframes hubSyncDotPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.5); opacity: 1; }
+  50% { box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.12); opacity: 0.55; }
+}
+/* 窄屏：与 .hub-nav-hint 同口径收起提示文案但保留状态点（media query 内保留胶囊本体） */
+@media (max-width: 720px) {
+  .universal-hub-nav .hub-sync-badge { margin-left: 0; }
+}
+
+/* ============================================================
+   v1.7.7（Round 27 分工B）：莫拉调核命中率胶囊 .hub-mora-feedback-pill 与
+   底噪校准环境档案指示器 .hub-noise-profile-pill 三舱共享样式（影音舱
+   #shadow-mora-pitch-strip / #shadow-noise-profile-select 舱内样式在
+   player.css，本文件统一双阅读舱跟读抽屉工具条设计语言）。
+   ============================================================ */
+.hub-mora-feedback-pill,
+.hub-noise-profile-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #bae6fd;
+  background: rgba(30, 41, 59, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hub-mora-feedback-pill[hidden],
+.hub-noise-profile-pill[hidden] { display: none; }
+/* 莫拉调核命中率分档：优（青绿）/ 中（琥珀）/ 弱（红） */
+.hub-mora-feedback-pill.hub-mora-feedback-good {
+  color: #a7f3d0;
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(52, 211, 153, 0.10);
+}
+.hub-mora-feedback-pill.hub-mora-feedback-mid {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.10);
+}
+.hub-mora-feedback-pill.hub-mora-feedback-low {
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.12);
+}
+/* 底噪档案指示器：7 天超期重校准提醒态（琥珀警示，与同步胶囊 offline-queued 同族） */
+.hub-noise-profile-pill.is-recal-needed {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.10);
+}
+
+/* ============================================================
+   v1.7.8（Round 28 分工B）：连读自然度与跟读进步趋势胶囊 .hub-sandhi-trend-pill
+   （双阅读舱共享，与 .hub-mora-feedback-pill 同族设计语言：evaluateSandhiAndPhraseIntonation
+   连读档位与分数 + buildShadowAttemptProgressModel 跟读趋势 ↑/→/↓ 最近 5 次）
+   ============================================================ */
+.hub-sandhi-trend-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #bae6fd;
+  background: rgba(30, 41, 59, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hub-sandhi-trend-pill[hidden] { display: none; }
+/* 连读自然度分档：优（青绿）/ 中（琥珀）/ 弱（红）——与 .hub-mora-feedback-* 三档同族色值 */
+.hub-sandhi-trend-pill.hub-sandhi-trend-good {
+  color: #a7f3d0;
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(52, 211, 153, 0.10);
+}
+.hub-sandhi-trend-pill.hub-sandhi-trend-mid {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.10);
+}
+.hub-sandhi-trend-pill.hub-sandhi-trend-low {
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+/* ============================================================
+   v1.7.9（Round 29 分工B）：跨句韵律连贯微标 .hub-prosody-continuity-badge
+   （双阅读舱共享，与 .hub-sandhi-trend-pill 同族设计语言：
+   evaluateCrossSentenceProsodyContinuity 跨句连贯档位与分数 · 句间停顿契合 · 2~10 句窗口；
+   顺带修正 v1.7.8 区块末尾遗留的一个孤立右花括号）
+   ============================================================ */
+.hub-prosody-continuity-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #bae6fd;
+  background: rgba(30, 41, 59, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hub-prosody-continuity-badge[hidden] { display: none; }
+/* 跨句韵律连贯四档：seamless 连贯（青绿）/ coherent 顺畅（青蓝）/ segmented 断续（琥珀）/
+   disjointed 破碎（红）——与 .hub-sandhi-trend-* 三档同族色值 */
+.hub-prosody-continuity-badge.hub-prosody-seamless {
+  color: #a7f3d0;
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(52, 211, 153, 0.10);
+}
+.hub-prosody-continuity-badge.hub-prosody-coherent {
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.10);
+}
+.hub-prosody-continuity-badge.hub-prosody-segmented {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.10);
+}
+.hub-prosody-continuity-badge.hub-prosody-disjointed {
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.12);
+}

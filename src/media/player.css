@@ -1,0 +1,1547 @@
+/* 日语划词翻译 - 本地音视频/播客沉浸学习舱（v1.6.6 Round 16 分工B）
+   现代深色剧院毛玻璃质感：#0f172a 深空底 / #1e293b 面板 / #38bdf8 当前句高亮 */
+
+:root {
+  --bg: #0f172a;
+  --panel: #1e293b;
+  --panel-2: #172033;
+  --line: #2c3a52;
+  --text: #e2e8f0;
+  --text-dim: #94a3b8;
+  --accent: #38bdf8;
+  --accent-soft: rgba(56, 189, 248, 0.12);
+  --ok: #34d399;
+  --warn: #fbbf24;
+  /* v1.6.8：字幕样式实时微调变量（player.js 从 jpMediaSubtitleStyle 写入） */
+  --sub-font-size: 22px;
+  --sub-bg-opacity: 0.65;
+  --sub-bottom-offset: 24px;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", -apple-system, "PingFang SC", sans-serif;
+}
+
+body { display: flex; flex-direction: column; }
+
+/* —— 顶栏 —— */
+#bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: rgba(30, 41, 59, 0.85);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+#bar .title { font-size: 15px; font-weight: 700; letter-spacing: 0.2px; }
+#bar .spacer { flex: 1; }
+#media-status { font-size: 12px; color: var(--text-dim); max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.tbtn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  transition: background .15s, border-color .15s, transform .08s;
+  white-space: nowrap;
+}
+.tbtn:hover { background: #26334a; border-color: #3d4f70; }
+.tbtn:active { transform: scale(0.97); }
+.tbtn-on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.tbtn-primary { background: rgba(56, 189, 248, 0.16); border-color: var(--accent); color: #bae6fd; font-weight: 600; }
+.tbtn-primary:hover { background: rgba(56, 189, 248, 0.26); }
+
+/* —— 主体双栏 —— */
+#drop-zone {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 14px;
+  padding: 14px 16px 18px;
+  min-height: 0;
+  border: 2px dashed transparent;
+  border-radius: 14px;
+  transition: border-color .15s, background .15s;
+}
+#drop-zone.jp-drop-hot { border-color: var(--accent); background: rgba(56, 189, 248, 0.05); }
+
+#stage-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
+
+#player-shell {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+}
+#media-player {
+  display: block;
+  width: 100%;
+  max-height: 56vh;
+  background: #000;
+}
+
+#wave-strip {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px 10px;
+}
+#wave-canvas { display: block; width: 100%; height: 64px; }
+#media-meta { font-size: 11.5px; color: var(--text-dim); margin: 4px 0 2px; }
+
+/* 当前句大字舞台 */
+#current-subtitle-stage {
+  min-height: 96px;
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: linear-gradient(160deg, rgba(56, 189, 248, 0.10), rgba(30, 41, 59, 0.9));
+  border: 1px solid var(--line);
+  font-size: 30px;
+  line-height: 1.5;
+  font-weight: 600;
+  text-shadow: 0 1px 10px rgba(56, 189, 248, 0.25);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+#current-subtitle-stage:empty::before {
+  content: "🎬 播放到字幕句后，这里会大字号展示当前台词（可划选取词）";
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--text-dim);
+  text-shadow: none;
+}
+
+/* 播放控制栏 */
+#control-bar { display: flex; flex-wrap: wrap; gap: 10px; }
+.ctrl-group { display: flex; gap: 8px; }
+
+#hint-strip { font-size: 12px; color: var(--text-dim); line-height: 1.7; }
+#hint-strip b { color: var(--accent); }
+
+/* —— 右栏：字幕时间轴 —— */
+#timeline-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: rgba(30, 41, 59, 0.6);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+#timeline-head {
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
+  background: rgba(23, 32, 51, 0.9);
+  flex: none;
+}
+#subtitle-timeline-list { flex: 1; overflow-y: auto; padding: 8px; }
+
+.sub-row {
+  display: flex;
+  gap: 10px;
+  padding: 9px 10px;
+  margin: 0 0 6px;
+  border-radius: 8px;
+  border-left: 3px solid transparent;
+  cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+.sub-row:hover { background: rgba(148, 163, 184, 0.10); }
+.sub-row .sub-time { flex: none; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; padding-top: 3px; }
+.sub-row .sub-text { font-size: 14px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+
+/* 当前播放字幕行高亮：#38bdf8 左边框 + 微光背景 */
+.sub-row.jp-sub-active {
+  background: rgba(56, 189, 248, 0.12);
+  border-left-color: var(--accent);
+  box-shadow: inset 0 0 14px rgba(56, 189, 248, 0.08);
+}
+.sub-row.jp-sub-active .sub-text { color: #bae6fd; font-weight: 600; }
+
+/* A-B 循环激活态 */
+#btn-ab-loop.jp-ab-on {
+  border-color: var(--ok);
+  color: var(--ok);
+  background: rgba(52, 211, 153, 0.14);
+  animation: abPulse 1.6s ease-in-out infinite;
+}
+@keyframes abPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.35); }
+  50% { box-shadow: 0 0 0 5px rgba(52, 211, 153, 0.08); }
+}
+
+/* 字幕内单词悬浮高亮（配合 content.js 划词气泡） */
+.sub-row .sub-text::selection { background: rgba(56, 189, 248, 0.35); }
+
+/* 空态 */
+#subtitle-timeline-list:empty::after {
+  content: "尚未导入字幕 —— 拖入 .srt / .vtt 文件，点击任意行跳转播放";
+  display: block;
+  padding: 30px 14px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+/* 窄屏：右栏折叠到底部 */
+@media (max-width: 860px) {
+  #drop-zone { grid-template-columns: 1fr; }
+  #timeline-col { max-height: 40vh; }
+}
+
+/* ============================================================
+   v1.6.7（Round 17 分工B）三大学习舱统一导航壳层样式已收拢至
+   ../common/hub-nav.css（三舱共享单一来源，player.html 已以
+   <link rel="stylesheet" href="../common/hub-nav.css"> 规范引入）。
+   本文件不再重复维护 .universal-hub-nav 规则；player.js 导出的
+   HUB_NAV_CSS 常量仍保留，供未引入公共样式的页面动态注入兜底。
+   ============================================================ */
+
+/* v1.6.6：波形 A-B 拖拽手柄 —— 有显式区间时波形可拖拽微调 */
+#wave-canvas { cursor: default; }
+#wave-canvas.jp-wave-ab { cursor: ew-resize; }
+
+/* ============================================================
+   v1.6.7（Round 17 分工B）多集播放列表抽屉（Playlist Drawer）
+   ============================================================ */
+#btn-toggle-playlist { position: relative; }
+.playlist-count-badge {
+  display: inline-block;
+  min-width: 18px;
+  padding: 1px 6px;
+  margin-left: 2px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.4;
+}
+.playlist-count-badge[hidden] { display: none; }
+
+.playlist-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 340px;
+  max-width: 92vw;
+  display: flex;
+  flex-direction: column;
+  background: rgba(23, 32, 51, 0.97);
+  border-left: 1px solid var(--line);
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.45);
+  transform: translateX(102%);
+  transition: transform .22s ease;
+  z-index: 60;
+}
+.playlist-drawer.open { transform: translateX(0); }
+
+.playlist-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(30, 41, 59, 0.92);
+  flex: none;
+}
+.playlist-drawer-title { font-size: 13.5px; font-weight: 700; color: var(--text); white-space: nowrap; }
+.playlist-drawer-actions { display: flex; align-items: center; gap: 8px; }
+.playlist-drawer-actions .tbtn { padding: 4px 10px; font-size: 12px; }
+.playlist-autonext-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.playlist-autonext-label input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.playlist-items {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  overflow-y: auto;
+  flex: 1;
+}
+.playlist-items:empty::after {
+  content: "播放列表还是空的 —— 点「🎬 批量导入播放列表」或整批拖入多集音视频+字幕，自动按集数配对排序";
+  display: block;
+  padding: 28px 14px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  line-height: 1.7;
+}
+
+.playlist-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 9px 10px;
+  margin: 0 0 6px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  border-left: 3px solid transparent;
+  cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+.playlist-item:hover { background: rgba(148, 163, 184, 0.10); }
+.playlist-item.active {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.4);
+  border-left-color: var(--accent);
+  box-shadow: inset 0 0 14px rgba(56, 189, 248, 0.08);
+}
+.playlist-item .playlist-ep-badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(30, 41, 59, 0.85);
+  color: var(--text-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.playlist-item .playlist-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.playlist-item.active .playlist-title { color: #bae6fd; font-weight: 600; }
+
+/* 已配对字幕徽标：显式点亮翠绿 CC/LRC */
+.playlist-sub-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  background: rgba(52, 211, 153, 0.14);
+  color: var(--ok);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .4px;
+  white-space: nowrap;
+}
+.playlist-done-mark { flex: none; font-size: 11px; }
+
+.playlist-progress-bar {
+  flex-basis: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  overflow: hidden;
+}
+.playlist-progress-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), #34d399);
+  transition: width .2s ease;
+}
+
+.playlist-drawer-foot {
+  padding: 9px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  flex: none;
+}
+
+/* 窄屏：抽屉占满屏宽 */
+@media (max-width: 720px) {
+  .playlist-drawer { width: 100vw; max-width: 100vw; }
+}
+
+/* ============================================================
+   v1.6.8（Round 18 分工B）常驻倍速胶囊 / 字幕样式浮层 /
+   播放列表手动排序与重绑 / A-B 选区导出
+   ============================================================ */
+
+/* —— 常驻倍速选择胶囊与当前倍速徽标 —— */
+#control-bar .ctrl-group { position: relative; }
+#playback-rate-select {
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+}
+#playback-rate-select option { background: #1e293b; color: var(--text); }
+.playback-rate-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: var(--accent-soft);
+  color: #bae6fd;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* —— 字幕样式实时微调浮层（🎨 字幕样式按钮触发） —— */
+.subtitle-style-popover {
+  left: 0;
+  bottom: calc(100% + 8px);
+  min-width: 264px;
+  z-index: 95;
+}
+.subtitle-style-popover.open { display: block; }
+.subtitle-style-popover .sub-style-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 8px;
+}
+.subtitle-style-popover .sub-style-row:last-child { margin-bottom: 0; }
+.subtitle-style-popover label {
+  color: var(--text-dim);
+  font-size: 12px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.subtitle-style-popover label span { color: var(--text); font-variant-numeric: tabular-nums; }
+.subtitle-style-popover input[type="range"] { width: 132px; accent-color: var(--accent); cursor: pointer; }
+.subtitle-style-popover input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; }
+
+/* —— 字幕样式 CSS 变量消费：当前句舞台随浮层实时变化 —— */
+#current-subtitle-stage {
+  font-size: var(--sub-font-size, 30px);
+  padding: 16px 20px calc(10px + var(--sub-bottom-offset, 24px));
+  background: linear-gradient(160deg, rgba(56, 189, 248, 0.10), rgba(15, 23, 42, var(--sub-bg-opacity, 0.65)));
+}
+/* 双语上下翻转（swapBilingualOrder = true 时 stage 加 .sub-swap） */
+#current-subtitle-stage.sub-swap { display: flex; flex-direction: column-reverse; }
+
+/* —— A-B 选区导出动作组 —— */
+.ab-export-actions .tbtn { font-size: 12px; padding: 5px 10px; }
+#btn-export-ab-wav { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.4); }
+#btn-export-ab-wav:hover { background: rgba(56, 189, 248, 0.14); }
+#btn-save-ab-card { color: var(--warn); border-color: rgba(251, 191, 36, 0.4); }
+#btn-save-ab-card:hover { background: rgba(251, 191, 36, 0.12); }
+
+/* —— 播放列表手动排序（拖拽 + ↑/↓）与异名字幕重绑 —— */
+.playlist-item[draggable="true"] { cursor: grab; }
+.playlist-item.playlist-item-dragging {
+  opacity: 0.45;
+  border: 1px dashed var(--accent);
+  background: rgba(56, 189, 248, 0.08);
+}
+.playlist-item-tools {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.playlist-item-tools .tbtn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  white-space: nowrap;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.playlist-item-tools .tbtn:hover { color: #bae6fd; border-color: #3d4f70; background: #26334a; }
+.playlist-item-tools .btn-rebind-subtitle { margin-left: auto; }
+
+/* ============================================================
+   v1.6.9（Round 19 分工B）字幕时间轴偏移控制组 / 双字幕同屏分层 /
+   播放列表抽屉「最近播放」页签与 LRU 历史列表
+   ============================================================ */
+
+/* —— 播放器外壳：双字幕浮层的定位锚 —— */
+#player-shell { position: relative; }
+
+/* —— 双字幕同屏分层浮层（覆盖视频底部；容器不拦截点击，文字行可划选取词） —— */
+.subtitle-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0 16px;
+  pointer-events: none;
+  z-index: 20;
+}
+.subtitle-overlay[hidden] { display: none; }
+.subtitle-overlay .subtitle-line-primary,
+.subtitle-overlay .subtitle-line-secondary {
+  pointer-events: auto;
+  max-width: 94%;
+  padding: 4px 14px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, calc(var(--sub-bg-opacity, 0.65) + 0.05));
+  text-align: center;
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+}
+.subtitle-overlay .subtitle-line-primary {
+  font-size: calc(var(--sub-font-size, 22px) + 2px);
+  line-height: 1.55;
+  font-weight: 600;
+  color: #f1f5f9;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+.subtitle-overlay .subtitle-line-secondary {
+  font-size: max(13px, calc(var(--sub-font-size, 22px) - 6px));
+  line-height: 1.5;
+  font-weight: 400;
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.3);
+}
+.subtitle-overlay .subtitle-line-primary::selection,
+.subtitle-overlay .subtitle-line-secondary::selection { background: rgba(56, 189, 248, 0.35); }
+
+/* —— 「🎨 字幕样式」浮层：时间轴偏移控制组 —— */
+.subtitle-offset-controls { flex-wrap: wrap; gap: 6px 10px; }
+.subtitle-offset-controls .subtitle-offset-knobs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.subtitle-offset-knobs input[type="range"] { width: 128px; accent-color: var(--accent); cursor: pointer; }
+.subtitle-offset-knobs .tbtn,
+.subtitle-offset-controls #subtitle-offset-reset {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: #bae6fd;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid #2c3a52;
+  border-radius: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: background .15s, border-color .15s;
+}
+.subtitle-offset-knobs .tbtn:hover,
+.subtitle-offset-controls #subtitle-offset-reset:hover { background: #26334a; border-color: #38bdf8; }
+.subtitle-offset-controls #subtitle-offset-value {
+  color: #bae6fd;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* —— 「➕ 加载副字幕」动作组 —— */
+.dual-subtitle-actions .tbtn { font-size: 12px; padding: 5px 10px; color: #c4b5fd; border-color: rgba(196, 181, 253, 0.4); }
+.dual-subtitle-actions .tbtn:hover { background: rgba(196, 181, 253, 0.12); }
+
+/* —— 播放列表抽屉页签（当前列表 / 最近播放） —— */
+.playlist-tab-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 0;
+  flex: none;
+}
+.playlist-tab {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: #94a3b8;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid #2c3a52;
+  border-radius: 999px;
+  white-space: nowrap;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.playlist-tab:hover { color: #e2e8f0; border-color: #3d4f70; background: #26334a; }
+.playlist-tab.active {
+  color: #bae6fd;
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  font-weight: 600;
+}
+.playlist-tab:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+/* —— 最近播放 LRU 历史列表 —— */
+.recent-media-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  overflow-y: auto;
+  flex: 1;
+}
+.recent-media-list[hidden] { display: none; }
+.recent-media-list:empty::after {
+  content: "还没有播放记录 —— 装载本地媒体后自动记录最近播放（最多 10 条）";
+  display: block;
+  padding: 28px 14px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  line-height: 1.7;
+}
+.recent-media-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  margin: 0 0 6px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  border-left: 3px solid rgba(56, 189, 248, 0.35);
+  background: rgba(30, 41, 59, 0.55);
+  transition: background .15s, border-color .15s;
+}
+.recent-media-item:hover { background: rgba(148, 163, 184, 0.10); }
+.recent-media-item .recent-media-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-media-sub-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .4px;
+  white-space: nowrap;
+}
+.recent-media-sub-badge.primary {
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--accent);
+}
+.recent-media-sub-badge.secondary {
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  background: rgba(251, 191, 36, 0.12);
+  color: var(--warn);
+}
+.recent-media-progress {
+  flex: none;
+  min-width: 38px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.recent-clear-btn {
+  margin: 0 10px 10px;
+  flex: none;
+  font-size: 12px;
+  padding: 5px 10px;
+  color: var(--text-dim);
+  align-self: flex-start;
+}
+.recent-clear-btn:hover { color: #fca5a5; border-color: rgba(248, 113, 113, 0.5); }
+.recent-clear-btn[hidden] { display: none; }
+
+/* ============================================================
+   v1.7.0（Round 20 分工B）多音轨切换胶囊 / 键盘快捷键速查浮层 /
+   ASS \an 九宫格字幕定位（#subtitle-overlay data-ass-pos）
+   ============================================================ */
+
+/* —— 「🎧 音轨」多音轨切换下拉胶囊（与 #playback-rate-select 同族底座） —— */
+.audio-track-actions .tbtn,
+.audio-track-actions .hub-rate-pill { font-size: 12px; padding: 5px 10px; }
+#audio-track-select {
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  cursor: pointer;
+  max-width: 220px;
+  padding: 5px 24px 5px 10px;
+  font-size: 12px;
+  color: #bae6fd;
+  background: rgba(30, 41, 59, 0.9) url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%2394a3b8'/%3E%3C/svg%3E") no-repeat right 8px center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  white-space: nowrap;
+  transition: background-color .15s, border-color .15s;
+}
+#audio-track-select:hover { background-color: #26334a; border-color: #3d4f70; }
+#audio-track-select option { background: #1e293b; color: var(--text); }
+
+/* —— 「⌨️ 快捷键」触发按钮（.hub-tab-pill 三舱公共底座 + 本页激活态） —— */
+.shortcuts-actions .hub-tab-pill { font-size: 12px; padding: 5px 12px; }
+
+/* —— 快捷键速查浮层（居中卡片式；hidden 属性切换显隐） —— */
+.media-shortcuts-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 6, 23, 0.62);
+  backdrop-filter: blur(3px);
+}
+.media-shortcuts-modal[hidden] { display: none; }
+.media-shortcuts-card {
+  width: min(420px, 92vw);
+  max-height: 80vh;
+  overflow-y: auto;
+  padding: 18px 20px;
+  background: rgba(15, 23, 42, 0.97);
+  border: 1px solid #38bdf8;
+  border-radius: 14px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+.media-shortcuts-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 12px;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #bae6fd;
+}
+.media-shortcuts-close-hint {
+  flex: none;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+.media-shortcuts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.media-shortcuts-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--text);
+  line-height: 1.5;
+}
+.media-shortcut-desc { flex: 1; min-width: 0; }
+
+/* —— ASS \an 九宫格定位：#subtitle-overlay[data-ass-pos] ——
+   纵向（top/middle/bottom）：middle 以视频中心锚定，top 贴视窗顶部，
+   bottom 为默认底边锚位（显式声明保证三档契约齐备）；
+   横向（left/center/right）：align-items 控制字幕行水平对齐。 */
+.subtitle-overlay[data-ass-pos="bottom-left"],
+.subtitle-overlay[data-ass-pos="bottom-center"],
+.subtitle-overlay[data-ass-pos="bottom-right"] {
+  top: auto;
+  transform: none;
+}
+.subtitle-overlay[data-ass-pos="top-left"],
+.subtitle-overlay[data-ass-pos="top-center"],
+.subtitle-overlay[data-ass-pos="top-right"] {
+  bottom: auto;
+  top: 12px;
+}
+.subtitle-overlay[data-ass-pos="middle-left"],
+.subtitle-overlay[data-ass-pos="middle-center"],
+.subtitle-overlay[data-ass-pos="middle-right"] {
+  bottom: auto;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.subtitle-overlay[data-ass-pos$="-left"] { align-items: flex-start; }
+.subtitle-overlay[data-ass-pos$="-right"] { align-items: flex-end; }
+.subtitle-overlay[data-ass-pos$="-left"] .subtitle-line-primary,
+.subtitle-overlay[data-ass-pos$="-left"] .subtitle-line-secondary { text-align: left; }
+.subtitle-overlay[data-ass-pos$="-right"] .subtitle-line-primary,
+.subtitle-overlay[data-ass-pos$="-right"] .subtitle-line-secondary { text-align: right; }
+
+/* ============================================================
+   v1.7.1（Round 21 分工B）ASS 卡拉OK音节逐字高亮 /
+   A-B 选区收集册导出微标 / 快捷键自定义重映射面板
+   ============================================================ */
+
+/* —— 卡拉OK音节包裹 span（data-start-ms / data-end-ms 毫秒音节窗口）：
+   未唱部分沿用主字幕行颜色，已唱部分 .is-sung 金色填充 + 青色辉光渐进点亮 —— */
+.subtitle-overlay .karaoke-syllable {
+  transition: color .12s linear, text-shadow .12s linear;
+}
+.subtitle-overlay .karaoke-syllable.is-sung {
+  color: #fde047;
+  text-shadow: 0 0 8px rgba(56, 189, 248, 0.85), 0 1px 6px rgba(0, 0, 0, 0.8);
+}
+
+/* —— v1.7.2（Round 22 分工B）副字幕双轨卡拉OK音节（青翠色 #38bdf8 填充）：
+   jpMediaDualKaraokeEnabled 开启且活跃副字幕 cue 含 ASS \k 音节数据时，
+   .subtitle-line-secondary 拆分 .karaoke-syllable-sub span 序列（data-start-ms /
+   data-end-ms 毫秒音节窗口），按 findActiveKaraokeSyllableIndex 二分定位同步点亮
+   .is-sung 青翠色渐进填充，与主字幕金色 .karaoke-syllable 形成双轨层次 —— */
+.subtitle-overlay .karaoke-syllable-sub {
+  color: inherit;
+  transition: color .12s linear, text-shadow .12s linear;
+}
+.subtitle-overlay .karaoke-syllable-sub.is-sung {
+  color: #38bdf8;
+  text-shadow: 0 0 8px rgba(56, 189, 248, 0.6), 0 1px 6px rgba(0, 0, 0, 0.8);
+}
+
+/* —— A-B 选区保存/导出动作组与状态微标 —— */
+.ab-export-actions .tbtn { font-size: 12px; padding: 5px 10px; }
+.ab-export-actions #ab-save-segment-btn,
+.ab-export-actions #ab-export-btn {
+  color: #a5f3fc;
+  border-color: rgba(165, 243, 252, 0.4);
+}
+.ab-export-actions #ab-save-segment-btn:hover,
+.ab-export-actions #ab-export-btn:hover { background: rgba(165, 243, 252, 0.12); }
+.ab-export-status {
+  flex: none;
+  align-self: center;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: #bae6fd;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ab-export-status[hidden] { display: none; }
+
+/* —— 快捷键自定义重映射面板（#media-shortcuts-custom-list 行族）—— */
+.media-shortcuts-custom-list {
+  margin: 12px 0 10px;
+  padding: 10px 0 2px;
+  border-top: 1px dashed #2c3a52;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.media-shortcuts-custom-list:empty::after {
+  content: "面板构建中…（打开浮层时自动生成 10 个动作行）";
+  display: block;
+  padding: 6px 2px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.media-shortcut-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text);
+  line-height: 1.5;
+}
+.media-shortcut-action-label { flex: 1; min-width: 0; }
+.media-shortcut-key-input {
+  flex: none;
+  width: 132px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  color: #bae6fd;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid #3d4f70;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  transition: border-color .15s, background .15s;
+}
+.media-shortcut-key-input:hover { background: #26334a; border-color: #38bdf8; }
+.media-shortcut-key-input:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.08);
+}
+.media-shortcuts-custom-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+#media-shortcuts-reset-btn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: #fca5a5;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  border-radius: 999px;
+  white-space: nowrap;
+  transition: background .15s, border-color .15s;
+}
+#media-shortcuts-reset-btn:hover { background: rgba(248, 113, 113, 0.12); border-color: #f87171; }
+#media-shortcuts-reset-btn:focus-visible {
+  outline: 2px solid #f87171;
+  outline-offset: 2px;
+}
+.media-shortcuts-custom-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+
+/* —— v1.7.2（Round 22 分工B）快捷键配置方案导入/导出按钮（布局布局由三舱通用
+   .hub-shortcut-profile-bar 提供，此处仅胶囊配色；与 ♻️ 恢复默认键位同族）—— */
+#media-shortcuts-export-btn,
+#media-shortcuts-import-btn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: #a5f3fc;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  border-radius: 999px;
+  white-space: nowrap;
+  transition: background .15s, border-color .15s;
+}
+#media-shortcuts-export-btn:hover,
+#media-shortcuts-import-btn:hover { background: rgba(56, 189, 248, 0.12); border-color: #38bdf8; }
+#media-shortcuts-export-btn:focus-visible,
+#media-shortcuts-import-btn:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+/* —— v1.7.3（Round 23 分工B）A-B 收集册 ZIP 打包按钮（与「🎵 合成选区 WAV」同族，
+   青碧数据出站语系）—— */
+#ab-export-zip-btn {
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.45);
+}
+#ab-export-zip-btn:hover {
+  background: rgba(52, 211, 153, 0.12);
+  border-color: #34d399;
+}
+#ab-export-zip-btn:focus-visible {
+  outline: 2px solid #34d399;
+  outline-offset: 2px;
+}
+
+/* —— v1.7.3（Round 23 分工B）副字幕卡拉OK独立时序偏移控制组（滑块 + 毫秒回显 +
+   归零按钮；与主字幕时间轴偏移控制组同布局语系，青翠 #38bdf8 强调副轨）—— */
+.sub-karaoke-offset-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#sub-karaoke-offset-input {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 150px;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.25), rgba(56, 189, 248, 0.6));
+  outline: none;
+  cursor: pointer;
+}
+#sub-karaoke-offset-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #38bdf8;
+  border: 2px solid rgba(15, 23, 42, 0.9);
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.6);
+  cursor: pointer;
+}
+#sub-karaoke-offset-input:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+#sub-karaoke-offset-value,
+.sub-karaoke-offset-value {
+  min-width: 58px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #7dd3fc;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 999px;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+#sub-karaoke-offset-reset-btn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: #7dd3fc;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  border-radius: 999px;
+  white-space: nowrap;
+  transition: background .15s, border-color .15s;
+}
+#sub-karaoke-offset-reset-btn:hover { background: rgba(56, 189, 248, 0.12); border-color: #38bdf8; }
+#sub-karaoke-offset-reset-btn:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+/* —— v1.7.4（Round 24 分工B）A-B 选区音频波形可视化面板（Canvas 峰值柱状图 +
+   三色标线：原选区 #38bdf8/#f59e0b · 吸附发声边界 #34d399 · 60ms 安全余量渐变区；
+   面板选择器直接对齐冻结 DOM ID #ab-waveform-panel）—— */
+#ab-waveform-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 12px;
+}
+#ab-waveform-canvas {
+  width: 100%;
+  max-width: 600px;
+  height: auto;
+  background: rgba(2, 6, 23, 0.8);
+  border: 1px solid rgba(56, 189, 248, 0.18);
+  border-radius: 8px;
+}
+#ab-waveform-canvas[hidden] { display: none; }
+.ab-waveform-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+#ab-waveform-toggle-btn { font-size: 12px; padding: 5px 12px; }
+#ab-waveform-toggle-btn:focus-visible {
+  outline: 2px solid #34d399;
+  outline-offset: 2px;
+}
+#ab-waveform-meta,
+.ab-waveform-meta {
+  min-width: 120px;
+  font-size: 12px;
+  color: #7dd3fc;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 999px;
+  padding: 2px 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* —— v1.7.4（Round 24 分工B）副字幕卡拉OK可视化时序微调条（色块 = 偏移后 cue 区间，
+   指针拖拽校准，10ms/px，与 #sub-karaoke-offset-input 双向同步）—— */
+.sub-karaoke-offset-actions #sub-karaoke-timeline-bar {
+  flex-basis: 100%;
+  position: relative;
+  height: 16px;
+  min-height: 16px;
+  background: rgba(2, 6, 23, 0.8);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 999px;
+  overflow: hidden;
+  cursor: ew-resize;
+  touch-action: none;
+}
+#sub-karaoke-timeline-bar .karaoke-timeline-marker {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  background: rgba(56, 189, 248, 0.35);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  border-radius: 999px;
+  pointer-events: none;
+}
+#sub-karaoke-timeline-bar.is-dragging {
+  border-color: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.4);
+}
+#sub-karaoke-timeline-bar:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+/* ============================================================
+   v1.7.5（Round 25 分工B）跟读录音 / 双轨重叠比对 / 评分徽章 / 时序条双轨光标
+   （公共底座 .hub-shadow-record-pill / .hub-shadow-score-badge /
+   .hub-shadow-overlay-canvas 收拢至 ../common/hub-nav.css，供三舱复用；
+   本文件负责影音舱页面级配色与定位细化）
+   ============================================================ */
+
+/* —— 「🎤 跟读录音 (Alt+M)」按钮：红系录音语系 + 录音状态脉动徽章 —— */
+.ab-export-actions #media-shadow-record-btn {
+  font-size: 12px;
+  padding: 5px 10px;
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.45);
+}
+.ab-export-actions #media-shadow-record-btn:hover {
+  background: rgba(248, 113, 113, 0.12);
+  border-color: #f87171;
+}
+#media-shadow-record-btn.is-recording {
+  color: #fff;
+  background: rgba(239, 68, 68, 0.28);
+  border-color: #ef4444;
+  animation: shadowRecPulse 1.2s ease-in-out infinite;
+}
+#media-shadow-record-btn.is-recording:focus-visible {
+  outline: 2px solid #ef4444;
+  outline-offset: 2px;
+}
+@keyframes shadowRecPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.45); }
+  50% { box-shadow: 0 0 0 7px rgba(239, 68, 68, 0.12); }
+}
+
+/* —— 评分结果徽章 #media-shadow-score-badge（琥珀评分语系，与 .ab-export-status 同族）—— */
+.media-shadow-score-badge {
+  flex: none;
+  align-self: center;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fde68a;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.media-shadow-score-badge[hidden] { display: none; }
+
+/* —— 原声/跟读双轨半透明重叠画布 #ab-shadow-overlay-canvas（波形面板同族底座）—— */
+#ab-waveform-panel #ab-shadow-overlay-canvas {
+  width: 100%;
+  max-width: 600px;
+  height: auto;
+  background: rgba(2, 6, 23, 0.8);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  border-radius: 8px;
+}
+#ab-waveform-panel #ab-shadow-overlay-canvas[hidden] { display: none; }
+
+/* —— 副字幕卡拉OK时序条双轨跟读进度光标（青色播放 / 琥珀色跟读）—— */
+#sub-karaoke-timeline-bar .karaoke-timeline-cursor,
+#sub-karaoke-timeline-bar .karaoke-timeline-shadow-cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+#sub-karaoke-timeline-bar .karaoke-timeline-cursor {
+  background: #38bdf8;
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.8);
+}
+#sub-karaoke-timeline-bar .karaoke-timeline-shadow-cursor {
+  background: #f59e0b;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.8);
+}
+
+/* ============================================================
+   v1.7.6（Round 26 分工B）OBS-25-1 环境底噪自适应校准控件
+   首个消费方：影音舱控制栏 #media-shadow-calibrate-btn /
+   #media-shadow-calibrate-status（与跟读录音按钮同族底座，三舱通用
+   .hub-sync-badge 同步状态胶囊样式收拢于 ../common/hub-nav.css）。
+   ============================================================ */
+#media-shadow-calibrate-btn {
+  color: #a7f3d0;
+  border-color: rgba(52, 211, 153, 0.45);
+}
+#media-shadow-calibrate-btn:hover {
+  color: #fff;
+  background: rgba(52, 211, 153, 0.14);
+  border-color: #34d399;
+}
+#media-shadow-calibrate-btn:focus-visible {
+  outline: 2px solid #34d399;
+  outline-offset: 2px;
+}
+#media-shadow-calibrate-btn.is-calibrating {
+  color: #bae6fd;
+  border-color: #38bdf8;
+  animation: calibSpinPulse 1.1s ease-in-out infinite;
+}
+@keyframes calibSpinPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.45); }
+  50% { box-shadow: 0 0 0 7px rgba(56, 189, 248, 0.12); }
+}
+.media-shadow-calibrate-status {
+  flex: none;
+  align-self: center;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: #a7f3d0;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.media-shadow-calibrate-status[hidden] { display: none; }
+
+/* ============================================================
+   v1.7.7（Round 27 分工B）：莫拉音调核可视化条 / 节奏停顿徽章 /
+   底噪校准多环境档案选择器 + 重校准提醒（三舱公共样式收拢于
+   ../common/hub-nav.css，本文件仅影音舱布局微调）。
+   ============================================================ */
+#shadow-noise-profile-select {
+  flex: none;
+  align-self: center;
+  max-width: 150px;
+  padding: 2px 6px;
+  font-size: 11px;
+  color: #bae6fd;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 999px;
+}
+#shadow-noise-profile-select:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+.shadow-recal-hint {
+  flex: none;
+  align-self: center;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fecaca;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.shadow-recal-hint[hidden] { display: none; }
+.shadow-rhythm-metrics {
+  flex: none;
+  align-self: center;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #c4b5fd;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(139, 92, 246, 0.5);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shadow-rhythm-metrics[hidden] { display: none; }
+.shadow-rhythm-metrics.is-tempo-off {
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.6);
+}
+.shadow-mora-pitch-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px auto 0;
+  padding: 8px 10px;
+  max-width: 640px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 12px;
+}
+.shadow-mora-pitch-strip[hidden] { display: none; }
+.shadow-mora-pitch-strip .mora-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 30px;
+  padding: 3px 5px;
+  border-radius: 8px;
+  background: rgba(51, 65, 85, 0.6);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+}
+.shadow-mora-pitch-strip .mora-cell .mora-expected {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: #7dd3fc;
+  font-variant-numeric: tabular-nums;
+}
+.shadow-mora-pitch-strip .mora-cell .mora-token {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #e2e8f0;
+}
+.shadow-mora-pitch-strip .mora-cell .mora-actual {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: #fbbf24;
+  font-variant-numeric: tabular-nums;
+}
+.shadow-mora-pitch-strip .mora-cell.is-silent .mora-token {
+  color: #64748b;
+  text-decoration: line-through;
+}
+.shadow-mora-pitch-strip .mora-cell.is-mora-mismatch {
+  border-color: #ef4444;
+  background: rgba(127, 29, 29, 0.45);
+}
+.shadow-mora-pitch-strip .mora-cell.is-kernel::after {
+  content: '┐';
+  font-size: 9px;
+  line-height: 1;
+  color: #f87171;
+  font-weight: 700;
+}
+/* —— v1.7.8（Round 28 分工B）：连读语调自然度徽章 / 尝试趋势微折线 / 帧池诊断角标
+   （影音舱舱内样式；双阅读舱 .hub-sandhi-trend-pill 胶囊统一收拢 ../common/hub-nav.css）—— */
+.shadow-sandhi-intonation-badge,
+.shadow-frame-pool-stat {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #bae6fd;
+  background: rgba(30, 41, 59, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shadow-sandhi-intonation-badge[hidden],
+.shadow-attempt-sparkline[hidden],
+.shadow-frame-pool-stat[hidden] { display: none !important; }
+/* 连读自然度四档状态类：native-like（青绿）/ fluent（青蓝）/ stiff（琥珀）/ choppy（红） */
+.shadow-sandhi-intonation-badge.is-grade-native {
+  color: #a7f3d0;
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(52, 211, 153, 0.10);
+}
+.shadow-sandhi-intonation-badge.is-grade-fluent {
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.10);
+}
+.shadow-sandhi-intonation-badge.is-grade-stiff {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.10);
+}
+.shadow-sandhi-intonation-badge.is-grade-choppy {
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.12);
+}
+/* 多次跟读进步趋势微折线（#shadow-attempt-sparkline）：spark-dot 尝试点 + 弱拍红标 */
+.shadow-attempt-sparkline {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 4px 10px;
+  margin-top: 4px;
+  font-size: 10px;
+  color: #94a3b8;
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 8px;
+}
+.shadow-attempt-sparkline .spark-dot {
+  display: inline-block;
+  width: 6px;
+  border-radius: 3px 3px 1px 1px;
+  background: #38bdf8;
+  min-height: 3px;
+}
+.shadow-attempt-sparkline .spark-weak {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+}
+.shadow-attempt-sparkline .is-persistent-weak-mora {
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 700;
+  color: #fecaca;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.55);
+  border-radius: 999px;
+  padding: 0 5px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.shadow-frame-pool-stat {
+  color: #7dd3fc;
+  border-color: rgba(125, 211, 252, 0.4);
+}
+/* —— v1.7.9（Round 29 分工B）：人工听感反馈校准胶囊 / 跨句韵律连贯量表 / 帧池自适应压力
+   角标（影音舱舱内样式；双阅读舱 .hub-prosody-continuity-badge 统一收拢
+   ../common/hub-nav.css，与 .hub-sandhi-trend-pill 同族设计语言）—— */
+.shadow-voice-calibration-pill,
+.shadow-prosody-continuity-meter,
+.shadow-pool-adaptive-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #bae6fd;
+  background: rgba(30, 41, 59, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shadow-voice-calibration-pill[hidden],
+.shadow-prosody-continuity-meter[hidden],
+.shadow-pool-adaptive-badge[hidden] { display: none !important; }
+/* 听感校准置信度四档状态类：high（青绿）/ moderate（青蓝）/ low-sample（琥珀）/ uncalibrated（灰） */
+.shadow-voice-calibration-pill.is-confidence-high {
+  color: #a7f3d0;
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(52, 211, 153, 0.10);
+}
+.shadow-voice-calibration-pill.is-confidence-moderate {
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.10);
+}
+.shadow-voice-calibration-pill.is-confidence-low-sample {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.10);
+}
+.shadow-voice-calibration-pill.is-confidence-uncalibrated {
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.45);
+  background: rgba(148, 163, 184, 0.10);
+}
+/* 跨句韵律连贯四档状态类：seamless（青绿）/ coherent（青蓝）/ segmented（琥珀）/ disjointed（红） */
+.shadow-prosody-continuity-meter.is-continuity-seamless {
+  color: #a7f3d0;
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(52, 211, 153, 0.10);
+}
+.shadow-prosody-continuity-meter.is-continuity-coherent {
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.10);
+}
+.shadow-prosody-continuity-meter.is-continuity-segmented {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.10);
+}
+.shadow-prosody-continuity-meter.is-continuity-disjointed {
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.12);
+}
+/* 帧池自适应模式三态：steady（青蓝）/ expand（青绿）/ compact（琥珀）；GC 风险三态：low（灰）/
+   medium（琥珀）/ high（红）——模式与风险双类并存，以 GC 风险色为准 */
+.shadow-pool-adaptive-badge.is-mode-steady {
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.10);
+}
+.shadow-pool-adaptive-badge.is-mode-expand {
+  color: #a7f3d0;
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(52, 211, 153, 0.10);
+}
+.shadow-pool-adaptive-badge.is-mode-compact {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.10);
+}
+.shadow-pool-adaptive-badge.is-gc-low {
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.45);
+  background: rgba(148, 163, 184, 0.10);
+}
+.shadow-pool-adaptive-badge.is-gc-medium {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.10);
+}
+.shadow-pool-adaptive-badge.is-gc-high {
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.12);
+}

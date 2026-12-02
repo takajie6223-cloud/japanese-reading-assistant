@@ -1,0 +1,258 @@
+/* PDF 阅读器（1.5.0）——纸感与取词气泡同风格 */
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  background: #525659;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+
+#bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: #fafaf8;
+  border-bottom: 1px solid #e6e6e0;
+  color: #1a1a18;
+  font-size: 13px;
+}
+#bar .title {
+  font-weight: 600;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#bar .spacer { flex: 1; }
+#load-state { color: #8a8a82; font-size: 12px; }
+#page-info { color: #5c5c56; font-variant-numeric: tabular-nums; }
+#zoom-val { min-width: 42px; text-align: center; font-variant-numeric: tabular-nums; }
+.tbtn {
+  border: 1px solid #e6e6e0;
+  background: #fff;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 13px;
+  cursor: pointer;
+  color: #1a1a18;
+}
+.tbtn:hover { background: #f3f3ee; }
+
+#scroll {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+}
+#pages {
+  width: min(920px, 94%);
+  margin: 18px auto 40px;
+}
+
+.pdf-page {
+  position: relative;
+  margin: 0 auto 14px;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+.pdf-page canvas {
+  display: block;
+  margin: 0;
+}
+
+/* PDF.js 文本层（必需样式，取词/划选就在这层） */
+.textLayer {
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: hidden;
+  line-height: 1;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 2;
+}
+.textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.textLayer span.markedContent { top: 0; height: 0; }
+.textLayer ::selection { background: rgba(0, 100, 255, 0.25); }
+.textLayer .endOfContent {
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: -1;
+  cursor: default;
+  user-select: none;
+}
+
+#drop-hint {
+  margin: 12vh auto;
+  max-width: 560px;
+  text-align: center;
+  color: #d5d5d5;
+  font-size: 15px;
+  line-height: 2;
+  border: 2px dashed #8a8a8a;
+  border-radius: 14px;
+  padding: 34px 26px;
+}
+#drop-hint b { color: #fff; font-size: 17px; }
+#drop-hint span { font-size: 12.5px; color: #a8a8a8; }
+#drop-hint[hidden] { display: none; }
+
+#err-card {
+  margin: 10vh auto;
+  max-width: 520px;
+  background: #fff;
+  border: 1px solid #e6e6e0;
+  border-radius: 12px;
+  padding: 22px 24px;
+  font-size: 14px;
+  color: #1a1a18;
+  line-height: 1.7;
+}
+#err-card h3 { margin: 0 0 8px; font-size: 16px; }
+#err-card .tbtn { margin-top: 10px; }
+#err-card[hidden] { display: none; }
+
+/* v1.7.4（Round24 分工C）长难句从句树 SVG 悬浮预览浮层（#pdf-syntax-preview-* 冻结 ID，
+   暗色底 #0f172a 与 exportSyntaxTreeSvgMarkup darkTheme 卡片底色一致） */
+#pdf-syntax-preview-popover {
+  position: fixed;
+  top: 54px;
+  right: 16px;
+  z-index: 60;
+  max-width: min(520px, calc(100vw - 32px));
+  max-height: min(70vh, 640px);
+  overflow: auto;
+  background: #0f172a;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.45);
+  padding: 10px 12px;
+}
+#pdf-syntax-preview-popover[hidden] { display: none; }
+.syntax-preview-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+#pdf-syntax-preview-title { font-size: 13px; font-weight: 600; color: #7dd3fc; }
+.syntax-preview-spacer { flex: 1 1 auto; }
+#pdf-syntax-export-svg-btn,
+#pdf-syntax-preview-close-btn { flex: none; }
+#pdf-syntax-preview-svg-host svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #0f172a;
+  border-radius: 6px;
+}
+#pdf-syntax-preview-svg-host:empty::after {
+  content: '（暂无从句树）';
+  font-size: 12px;
+  color: #64748b;
+}
+#pdf-syntax-preview-status {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #94a3b8;
+  line-height: 1.5;
+}
+
+body.dragging::after {
+  content: '松开即打开 PDF';
+  position: fixed;
+  inset: 0;
+  z-index: 99;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  color: #fff;
+  background: rgba(250, 100, 0, 0.25);
+  pointer-events: none;
+}
+
+/* ===== v1.7.5（Round25 分工C）从句树原句一键跟读评分胶囊 + 分项条 =====
+   #pdf-syntax-shadow-btn 触发 runPdfSyntaxShadow（三级无感降级采集）；
+   #pdf-syntax-shadow-result 胶囊（综合分 + 推荐档位 + 练习建议）与
+   #pdf-syntax-shadow-panel 音高/节奏分项条（scoreShadowingWaveformSample 契约）。 */
+.syntax-shadow-result {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  padding: 2px 10px;
+  border-radius: 999px;
+  color: #d9f0ff;
+  background: #12304a;
+  border: 1px solid #2c5a80;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.syntax-shadow-result[hidden] { display: none; }
+.syntax-shadow-result.is-shown { box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.18); }
+.syntax-shadow-grade-s { color: #b2f2bb; background: #1d3a2a; border-color: #3f5a45; }
+.syntax-shadow-grade-a { color: #a5d8ff; background: #16334d; border-color: #2f5f83; }
+.syntax-shadow-grade-b { color: #ffe066; background: #3d331a; border-color: #5c4f1f; }
+.syntax-shadow-grade-c { color: #ffc9c9; background: #43222a; border-color: #6b3438; }
+.syntax-shadow-panel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 0;
+  font-size: 11px;
+  color: #94a3b8;
+}
+.syntax-shadow-panel[hidden] { display: none; }
+.syntax-shadow-bar-label { flex: none; color: #94a3b8; font-weight: 600; }
+.syntax-shadow-bar-track {
+  flex: 1 1 auto;
+  height: 7px;
+  border-radius: 999px;
+  background: #1e293b;
+  overflow: hidden;
+}
+.syntax-shadow-bar-fill {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+.syntax-shadow-bar-pitch { background: linear-gradient(90deg, #60a5fa, #22d3ee); }
+.syntax-shadow-bar-rhythm { background: linear-gradient(90deg, #fb923c, #4ade80); }
+
+/* ============================================================
+   v1.7.6（Round 26 分工B）三舱通用同步状态胶囊（#hub-sync-badge）
+   四态样式（is-synced / is-syncing / is-offline-queued / is-conflict）
+   收拢于 ../common/hub-nav.css；此处仅做 PDF 阅读舱布局适配：
+   阅读舱工具栏较宽，胶囊不被压缩换行，与快捷键提示行保持间距。
+   ============================================================ */
+#universal-hub-nav .hub-sync-badge {
+  flex: none;
+  align-self: center;
+}
+@media (max-width: 720px) {
+  #universal-hub-nav .hub-sync-badge { order: 3; }
+}
+
+/* —— v1.7.7（Round 27 分工B）：莫拉调核命中率胶囊 + 底噪档案指示器（胶囊本体样式
+   收拢于 ../common/hub-nav.css，此处仅从句树预览工具条内的布局微调）；
+   v1.7.8（Round 28 分工B）：新增 .hub-sandhi-trend-pill 连读自然度与跟读进步趋势胶囊；
+   v1.7.9（Round 29 分工B）：新增 .hub-prosody-continuity-badge 跨句韵律连贯微标 —— */
+#universal-hub-nav ~ #pdf-syntax-preview-popover .hub-mora-feedback-pill,
+#universal-hub-nav ~ #pdf-syntax-preview-popover .hub-noise-profile-pill,
+#universal-hub-nav ~ #pdf-syntax-preview-popover .hub-sandhi-trend-pill,
+#universal-hub-nav ~ #pdf-syntax-preview-popover .hub-prosody-continuity-badge {
+  flex: none;
+  align-self: center;
+}
