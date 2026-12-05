@@ -1096,7 +1096,29 @@ function prShadowKbdFlash(command) {
 function prShadowKeydown(e) {
   const st = prState;
   const it = st.items && st.items[st.idx];
-  if (!it || it.type !== 'shadowing_pronunciation') return;
+  if (!it) return;
+  // v2.0 非跟读题型的统一键盘流：选择题 1-4 直选、任意非输入焦点的 R/P 重播发音
+  if (it.type !== 'shadowing_pronunciation') {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    const sec = prRoot();
+    if (!sec || (sec.classList && sec.classList.contains('hidden'))) return;
+    const tag = String((e.target && e.target.tagName) || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
+    if (e.key === 'r' || e.key === 'R' || e.key === 'p' || e.key === 'P') {
+      if (e.preventDefault) e.preventDefault();
+      if (it.type === 'listen') prSpeakListen(it);
+      else speakJa(it.word);
+      return;
+    }
+    if (!st.answered && (it.type === 'quiz' || it.type === 'listen') && ['1', '2', '3', '4'].includes(e.key)) {
+      const idx = Number(e.key) - 1;
+      if (it.q && Array.isArray(it.q.options) && idx < it.q.options.length) {
+        if (e.preventDefault) e.preventDefault();
+        prJudgeChoice(idx);
+      }
+    }
+    return;
+  }
   const res = handleShadowingKeyboardShortcut({
     key: e.key,
     code: e.code,
@@ -1481,8 +1503,8 @@ function prRenderQ() {
         <button class="icon-btn" id="prac-speak" title="朗读">🔊</button>
       </div>
       ${it.kana ? `<p class="prac-kana">${prEsc(it.kana)}</p>` : ''}
-      <p class="prac-tip">选出正确的中文释义</p>
-      <div class="prac-opts" id="prac-opts">${it.q.options.map((o, i) => `<button class="prac-opt" data-i="${i}">${prEsc(o)}</button>`).join('')}</div>`;
+      <p class="prac-tip">选出正确的中文释义（快捷键 <kbd>1-4</kbd> · <kbd>R</kbd> 朗读）</p>
+      <div class="prac-opts" id="prac-opts">${it.q.options.map((o, i) => `<button class="prac-opt" data-i="${i}"><span class="prac-opt-k">${i + 1}</span> ${prEsc(o)}</button>`).join('')}</div>`;
   } else if (it.type === 'kana') {
     body = `${tag}
       <div class="prac-word-row">
@@ -1505,7 +1527,7 @@ function prRenderQ() {
         <span class="prac-tip">听读音，选出对应的词${clipBadge}</span>
         <button class="btn tiny" id="prac-listen-fallback" title="设备没有日文语音时，改看文字作答">听不见？显示文字</button>
       </div>
-      <div class="prac-opts" id="prac-opts">${it.q.options.map((o, i) => `<button class="prac-opt" data-i="${i}">${prEsc(o)}</button>`).join('')}</div>`;
+      <div class="prac-opts" id="prac-opts">${it.q.options.map((o, i) => `<button class="prac-opt" data-i="${i}"><span class="prac-opt-k">${i + 1}</span> ${prEsc(o)}</button>`).join('')}</div>`;
   } else if (it.type === 'output') {
     // 1.6.3 第五题型：助词/活用挖空 → 主动键入；降级模式 → 中译日默写
     const q = it.q || {};

@@ -447,8 +447,15 @@
     }
 
     function getSubtitlesList() {
-      // HTML5：textTracks 全量 cue；YouTube/B站 DOM 字幕无法同步枚举全片，
-      // 全量列表由 content.js 的面板加载器（json3 / B站 API）拉取后直接渲染
+      // YouTube / Twitch VOD：若已通过 initVodSubtitles 拉取全量时间轴则返回规范 cue 列表
+      if ((platform === 'youtube' || platform === 'twitch') && vodState.active && Array.isArray(vodState.cues) && vodState.cues.length) {
+        return vodState.cues.slice();
+      }
+      if (platform === 'twitch') {
+        const vTw = getVideoElement();
+        const ttCues = vTw ? cuesFromTextTracks(vTw) : [];
+        if (ttCues.length) return ttCues;
+      }
       if (platform === 'html5') {
         const v = getVideoElement();
         return v ? cuesFromTextTracks(v) : [];
@@ -1198,7 +1205,7 @@
     }
   }
 
-  // —— 10. 视频画面 WebP 截图捕获（v1.8.0 Sentence Mining 2.0，支持跨域 Tainted Canvas 自动回退 SW）——
+  // —— 10. 视频画面 WebP 截图捕获（v2.0.0 Sentence Mining 2.0，支持跨域 Tainted Canvas 自动回退 SW）——
 
   /**
    * captureVideoScreenshotWebp(videoEl, maxWidth = 640, options = {})
@@ -1305,6 +1312,1448 @@
     };
   }
 
+  // —— 11. YouTube / Twitch VOD 交互式双语字幕引擎（v2.0 100% Free）——
+  // 包含：
+  //   · parseYouTubeJson3Subtitles / pickJapaneseCaptionTrack / extractYouTubeCaptionTracks / fetchYouTubeVodSubtitles
+  //   · createVodTranslationPrefetcher（BATCH_TRANSLATE_SENTENCES 12 句微批 + 30s 前瞻预取，兼容回退 TRANSLATE_SENTENCE）
+  //   · Shadow DOM 双语可点词字幕层（Trusted Types 零 innerHTML，支持拖拽/字号/±0.5s 偏移/可选注音/一键存句）
+  //   · Auto-Pause on Hover/Click + Auto-Resume（仅在原本播放时暂停/恢复，绝不干扰用户手动暂停）
+  //   · handleVodShortcut：Alt+Left/Right（上/下一句）、Alt+R（重播本句）、Alt+L（本句 40ms AB 循环）、Alt+T（切换双语）
+  //   · 推送全量 VOD 台词至侧栏 live-transcript.js（无需开启 ASR 即可搜词/跳转/40ms AB 精听）
+
+  const VOD_KANA_KANJI_RE = /[\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFF66-\uFF9F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u3005\u3006]/;
+  const VOD_WORD_CHAR_RE = /[0-9A-Za-z\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\u3005\u3006\u30FC\uFF66-\uFF9F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;
+  const VOD_PREFS_KEY = 'jpVodOverlayPrefs';
+  const VOD_SHIELD_EVENTS = ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'click', 'dblclick'];
+
+  function vodSendRuntimeMsg(payload) {
+    try {
+      if (global && global.chrome && global.chrome.runtime && typeof global.chrome.runtime.sendMessage === 'function') {
+        const p = global.chrome.runtime.sendMessage(payload);
+        if (p && typeof p.catch === 'function') return p.catch(function () { return null; });
+        return Promise.resolve(p);
+      }
+    } catch (_) {}
+    return Promise.resolve(null);
+  }
+
+  function looksJaVod(s) {
+    return VOD_KANA_KANJI_RE.test(String(s || ''));
+  }
+
+  function extractYouTubeVideoId(url) {
+    const href = toHref(url);
+    if (!href) return '';
+    try {
+      const u = new URL(href, 'https://www.youtube.com');
+      const v = u.searchParams.get('v');
+      if (v) return v;
+      const m = /^\/(?:embed|shorts|live)\/([A-Za-z0-9_-]{6,})/.exec(u.pathname || '');
+      return m ? m[1] : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function buildVodTimestampUrl(url, sec, platform) {
+    const href = toHref(url);
+    const t = Math.max(0, Math.floor(Number(sec) || 0));
+    if (!href) return '';
+    try {
+      const u = new URL(href, 'https://example.invalid');
+      if (platform === 'youtube') {
+        u.searchParams.set('t', t + 's');
+        return u.toString();
+      }
+      if (platform === 'twitch') {
+        const h = Math.floor(t / 3600);
+        const m = Math.floor((t % 3600) / 60);
+        const s = t % 60;
+        u.searchParams.set('t', h + 'h' + m + 'm' + s + 's');
+        return u.toString();
+      }
+      return u.toString();
+    } catch (_) {
+      return href;
+    }
+  }
+
+  /**
+   * parseYouTubeJson3Subtitles(raw)
+   * 解析 YouTube timedtext fmt=json3 字幕结构 → 统一有序 cue 数组（纯函数）。
+   * 每个 cue 同时携带 from/to/start/end/startTime/endTime/text/zh 字段，兼容全套适配器与面板契约。
+   */
+  function parseYouTubeJson3Subtitles(raw) {
+    let data = raw;
+    if (typeof raw === 'string') {
+      try { data = JSON.parse(raw); } catch (_) { return []; }
+    }
+    if (!data || !Array.isArray(data.events)) return [];
+    const items = [];
+    for (let i = 0; i < data.events.length; i++) {
+      const ev = data.events[i];
+      if (!ev || !Array.isArray(ev.segs)) continue;
+      const tStartMs = Number(ev.tStartMs);
+      if (!isFinite(tStartMs) || tStartMs < 0) continue;
+      let rawText = '';
+      for (let k = 0; k < ev.segs.length; k++) {
+        const seg = ev.segs[k];
+        if (seg && typeof seg.utf8 === 'string') rawText += seg.utf8;
+      }
+      const text = cleanSubtitleText(rawText);
+      if (!text) continue;
+      const durMs = Number(ev.dDurationMs);
+      const from = Math.round(tStartMs) / 1000;
+      const to = (isFinite(durMs) && durMs > 0) ? (Math.round(tStartMs + durMs) / 1000) : NaN;
+      items.push({ from: from, to: to, text: text });
+    }
+    if (!items.length) return [];
+    items.sort(function (a, b) { return a.from - b.from; });
+    const out = [];
+    for (let i = 0; i < items.length; i++) {
+      const cur = items[i];
+      const next = items[i + 1];
+      let end = isFinite(cur.to) && cur.to > cur.from ? cur.to : (next && next.from > cur.from ? next.from : cur.from + 3.5);
+      // 防止 ASR 滚动 cue 超长重叠导致上一句遮盖下一句
+      if (next && next.from > cur.from && end > next.from + 0.15) {
+        end = next.from;
+      }
+      if (end <= cur.from) end = Number((cur.from + 0.8).toFixed(3));
+      // 合并完全重复的连续时间戳文本
+      const prev = out[out.length - 1];
+      if (prev && prev.text === cur.text && Math.abs(cur.from - prev.from) < 0.25) {
+        if (end > prev.to) {
+          prev.to = end;
+          prev.end = end;
+          prev.endTime = end;
+        }
+        continue;
+      }
+      const st = Number(cur.from.toFixed(3));
+      const en = Number(end.toFixed(3));
+      out.push({
+        index: out.length,
+        from: st,
+        to: en,
+        start: st,
+        end: en,
+        startTime: st,
+        endTime: en,
+        text: cur.text,
+        zh: '',
+      });
+    }
+    return out;
+  }
+
+  /**
+   * pickJapaneseCaptionTrack(tracks)
+   * 从 YouTube captionTracks 中择优选择日语轨道：人工日语 > 自动生成日语 (asr) > 其他 ja* 轨道。
+   */
+  function pickJapaneseCaptionTrack(tracks) {
+    if (!Array.isArray(tracks) || !tracks.length) return null;
+    const jaTracks = tracks.filter(function (t) {
+      if (!t || typeof t !== 'object' || !t.baseUrl) return false;
+      const lang = String(t.languageCode || '').toLowerCase();
+      return lang === 'ja' || lang.indexOf('ja-') === 0 || lang === 'jpn';
+    });
+    if (!jaTracks.length) return null;
+    const manual = jaTracks.find(function (t) { return String(t.kind || '').toLowerCase() !== 'asr'; });
+    return manual || jaTracks[0];
+  }
+
+  function extractJsonArrayAfterKey(src, keyLiteral) {
+    if (!src || !keyLiteral) return null;
+    const idx = src.indexOf(keyLiteral);
+    if (idx < 0) return null;
+    const start = src.indexOf('[', idx + keyLiteral.length);
+    if (start < 0) return null;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = start; i < src.length && i < start + 120000; i++) {
+      const ch = src.charAt(i);
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '[') depth++;
+      else if (ch === ']') {
+        depth--;
+        if (depth === 0) {
+          try { return JSON.parse(src.slice(start, i + 1)); } catch (_) { return null; }
+        }
+      }
+    }
+    return null;
+  }
+
+  function extractYouTubeCaptionTracks(doc, win, expectedVideoId) {
+    const w = win || (typeof window !== 'undefined' ? window : null);
+    const d = doc || (typeof document !== 'undefined' ? document : null);
+    try {
+      const pr = w && w.ytInitialPlayerResponse;
+      if (pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer &&
+          Array.isArray(pr.captions.playerCaptionsTracklistRenderer.captionTracks)) {
+        const vid = pr.videoDetails && pr.videoDetails.videoId;
+        if (!expectedVideoId || !vid || vid === expectedVideoId) {
+          return pr.captions.playerCaptionsTracklistRenderer.captionTracks;
+        }
+      }
+    } catch (_) {}
+    try {
+      const args = w && w.ytplayer && w.ytplayer.config && w.ytplayer.config.args;
+      if (args && args.raw_player_response) {
+        const pr2 = typeof args.raw_player_response === 'string'
+          ? JSON.parse(args.raw_player_response)
+          : args.raw_player_response;
+        const tr = pr2 && pr2.captions && pr2.captions.playerCaptionsTracklistRenderer &&
+          pr2.captions.playerCaptionsTracklistRenderer.captionTracks;
+        if (Array.isArray(tr) && tr.length) {
+          const vid2 = pr2.videoDetails && pr2.videoDetails.videoId;
+          if (!expectedVideoId || !vid2 || vid2 === expectedVideoId) return tr;
+        }
+      }
+    } catch (_) {}
+    try {
+      if (d && typeof d.querySelectorAll === 'function') {
+        const scripts = d.querySelectorAll('script');
+        for (let i = 0; i < scripts.length; i++) {
+          const txt = scripts[i] && scripts[i].textContent;
+          if (!txt || txt.indexOf('"captionTracks"') < 0) continue;
+          if (expectedVideoId && txt.indexOf(expectedVideoId) < 0) continue;
+          const arr = extractJsonArrayAfterKey(txt, '"captionTracks":');
+          if (Array.isArray(arr) && arr.length) return arr;
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  function buildTimedtextUrl(baseUrl, fmt) {
+    try {
+      const u = new URL(String(baseUrl || ''), 'https://www.youtube.com');
+      u.searchParams.set('fmt', fmt || 'json3');
+      return u.toString();
+    } catch (_) {
+      return String(baseUrl || '');
+    }
+  }
+
+  async function fetchYouTubeVodSubtitles(videoId, doc, win, fetchFn) {
+    const fn = typeof fetchFn === 'function' ? fetchFn : (typeof fetch === 'function' ? fetch : null);
+    if (!fn) return { ok: false, cues: [], track: null };
+    let tracks = extractYouTubeCaptionTracks(doc, win, videoId);
+    // SPA 导航后页面 <script> 仍为上一个视频时，同源拉取当前 watch 页面提取最新 captionTracks
+    if ((!tracks || !tracks.length) && videoId) {
+      try {
+        const rHtml = await fn('https://www.youtube.com/watch?v=' + encodeURIComponent(videoId), { credentials: 'include' });
+        if (rHtml && rHtml.ok) {
+          const html = await rHtml.text();
+          const parsed = extractJsonArrayAfterKey(html, '"captionTracks":');
+          if (Array.isArray(parsed) && parsed.length) tracks = parsed;
+        }
+      } catch (_) {}
+    }
+    const track = pickJapaneseCaptionTrack(tracks);
+    if (!track || !track.baseUrl) return { ok: false, cues: [], track: null };
+
+    // 优先 json3；失败回退 vtt
+    try {
+      const resJson = await fn(buildTimedtextUrl(track.baseUrl, 'json3'), { credentials: 'include' });
+      if (resJson && resJson.ok) {
+        const txt = await resJson.text();
+        const cues = parseYouTubeJson3Subtitles(txt);
+        if (cues.length) return { ok: true, cues: cues, track: track, format: 'json3' };
+      }
+    } catch (_) {}
+    try {
+      const resVtt = await fn(buildTimedtextUrl(track.baseUrl, 'vtt'), { credentials: 'include' });
+      if (resVtt && resVtt.ok) {
+        const vttTxt = await resVtt.text();
+        const parsedVtt = parseWebVttText(vttTxt).map(function (c, idx) {
+          return { index: idx, from: c.from, to: c.to, start: c.from, end: c.to, startTime: c.from, endTime: c.to, text: c.text, zh: '' };
+        });
+        if (parsedVtt.length) return { ok: true, cues: parsedVtt, track: track, format: 'vtt' };
+      }
+    } catch (_) {}
+    return { ok: false, cues: [], track: track };
+  }
+
+  /**
+   * createVodTranslationPrefetcher(sendFn, opts)
+   * 前瞻批量翻译调度器：每次批量打包 batchSize（默认 12）条未来 lookaheadSec（默认 30s）内未翻译字幕，
+   * 优先调 SW BATCH_TRANSLATE_SENTENCES，不支持时平滑退化并发受限的 TRANSLATE_SENTENCE。
+   */
+  function createVodTranslationPrefetcher(sendFn, opts) {
+    const o = (opts && typeof opts === 'object') ? opts : {};
+    const batchSize = Math.max(2, Math.min(20, Number(o.batchSize) || 12));
+    const lookaheadSec = Math.max(10, Number(o.lookaheadSec) || 30);
+    const cache = new Map();
+    const inFlight = new Set();
+    let gen = 0;
+
+    function reset() {
+      gen++;
+      inFlight.clear();
+    }
+
+    async function prefetchAround(cues, activeIdx, currentTimeSec, onCueTranslated) {
+      if (!Array.isArray(cues) || !cues.length || typeof sendFn !== 'function') return 0;
+      const myGen = gen;
+      const startIdx = activeIdx >= 0 ? activeIdx : Math.max(0, cues.findIndex(function (c) { return c && c.to >= currentTimeSec; }));
+      if (startIdx < 0) return 0;
+
+      const targetTimeEnd = (Number(currentTimeSec) || 0) + lookaheadSec;
+      const toTranslate = [];
+      for (let i = startIdx; i < cues.length && toTranslate.length < batchSize; i++) {
+        const c = cues[i];
+        if (!c || !c.text || !looksJaVod(c.text)) continue;
+        if (i > startIdx + 2 && c.from > targetTimeEnd) break;
+        if (c.zh) continue;
+        if (cache.has(c.text)) {
+          c.zh = cache.get(c.text);
+          if (typeof onCueTranslated === 'function') onCueTranslated(i, c.zh);
+          continue;
+        }
+        if (inFlight.has(c.text)) continue;
+        toTranslate.push({ idx: i, cue: c, text: c.text });
+      }
+      if (!toTranslate.length) return 0;
+
+      const uniqueTexts = [];
+      const seen = new Set();
+      for (let i = 0; i < toTranslate.length; i++) {
+        const t = toTranslate[i].text;
+        if (!seen.has(t)) {
+          seen.add(t);
+          uniqueTexts.push(t);
+          inFlight.add(t);
+        }
+      }
+
+      let translatedCount = 0;
+      try {
+        const batchRes = await sendFn({ type: 'BATCH_TRANSLATE_SENTENCES', texts: uniqueTexts });
+        if (myGen !== gen) return 0;
+        if (batchRes && batchRes.ok && Array.isArray(batchRes.results)) {
+          const byText = new Map();
+          for (let i = 0; i < batchRes.results.length; i++) {
+            const r = batchRes.results[i];
+            if (r && r.text && r.zh) byText.set(r.text, String(r.zh));
+            else if (r && typeof r === 'string' && uniqueTexts[i]) byText.set(uniqueTexts[i], r);
+          }
+          for (let i = 0; i < toTranslate.length; i++) {
+            const item = toTranslate[i];
+            const zh = byText.get(item.text) || '';
+            if (zh) {
+              if (cache.size >= 800) cache.delete(cache.keys().next().value);
+              cache.set(item.text, zh);
+              item.cue.zh = zh;
+              translatedCount++;
+              if (typeof onCueTranslated === 'function') onCueTranslated(item.idx, zh);
+            }
+          }
+          return translatedCount;
+        }
+        // 降级：单句 TRANSLATE_SENTENCE（3 并发限流）
+        for (let i = 0; i < uniqueTexts.length; i += 3) {
+          if (myGen !== gen) return translatedCount;
+          const slice = uniqueTexts.slice(i, i + 3);
+          const ress = await Promise.all(slice.map(function (txt) {
+            return Promise.resolve(sendFn({ type: 'TRANSLATE_SENTENCE', text: txt })).catch(function () { return null; });
+          }));
+          if (myGen !== gen) return translatedCount;
+          for (let k = 0; k < slice.length; k++) {
+            const txt = slice[k];
+            const zh = ress[k] && ress[k].text ? String(ress[k].text) : '';
+            if (!zh) continue;
+            if (cache.size >= 800) cache.delete(cache.keys().next().value);
+            cache.set(txt, zh);
+            for (let m = 0; m < toTranslate.length; m++) {
+              if (toTranslate[m].text === txt) {
+                toTranslate[m].cue.zh = zh;
+                translatedCount++;
+                if (typeof onCueTranslated === 'function') onCueTranslated(toTranslate[m].idx, zh);
+              }
+            }
+          }
+        }
+      } catch (_) {
+      } finally {
+        for (let i = 0; i < uniqueTexts.length; i++) inFlight.delete(uniqueTexts[i]);
+      }
+      return translatedCount;
+    }
+
+    return {
+      prefetchAround: prefetchAround,
+      reset: reset,
+      cache: cache,
+    };
+  }
+
+  let vodSegmenter = null;
+  function tokenizeVodCueText(text) {
+    const s = String(text || '');
+    if (!s) return [];
+    const out = [];
+    try {
+      if (!vodSegmenter && typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+        vodSegmenter = new Intl.Segmenter('ja', { granularity: 'word' });
+      }
+      if (vodSegmenter) {
+        const raw = [];
+        for (const seg of vodSegmenter.segment(s)) {
+          if (!seg.segment) continue;
+          raw.push({ surface: seg.segment, isWord: !!(seg.isWordLike && looksJaVod(seg.segment)) });
+        }
+        // 轻量汉字+送假名粘着合并（避免 Intl.Segmenter 把「食べました」拆散）
+        const OKURI_RE = /^(?:っ|ん|た|だ|て|で|ます|ました|ません|ない|なかった|てる|でる|ている|でいる|[いきぎしちにびみりうくぐすつぬぶむる])$/;
+        for (let i = 0; i < raw.length; i++) {
+          const cur = raw[i];
+          if (/^[\u4E00-\u9FAF々]+$/.test(cur.surface)) {
+            let comb = cur.surface;
+            let j = i + 1;
+            while (j < raw.length && OKURI_RE.test(raw[j].surface)) {
+              comb += raw[j].surface;
+              j++;
+            }
+            out.push({ surface: comb, lemma: comb, isWord: true });
+            i = j - 1;
+            continue;
+          }
+          out.push({ surface: cur.surface, lemma: cur.surface, isWord: cur.isWord });
+        }
+        return out;
+      }
+    } catch (_) {}
+    let i = 0;
+    while (i < s.length) {
+      const st = i;
+      const isW = VOD_WORD_CHAR_RE.test(s.charAt(i));
+      while (i < s.length && VOD_WORD_CHAR_RE.test(s.charAt(i)) === isW) i++;
+      const surf = s.slice(st, i);
+      out.push({ surface: surf, lemma: surf, isWord: isW && looksJaVod(surf) });
+    }
+    return out;
+  }
+
+  const VOD_OVERLAY_CSS = [
+    ':host { all: initial; position: absolute; inset: 0; z-index: 62; pointer-events: none; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "PingFang SC", "Noto Sans JP", sans-serif; }',
+    '.jp-vod-wrap { position: absolute; left: 50%; bottom: 10%; transform: translateX(-50%); max-width: min(88%, 900px); min-width: 240px; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }',
+    '.jp-vod-wrap.jp-hidden { display: none; }',
+    '.jp-vod-bar { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: rgba(12, 14, 24, 0.86); border: 1px solid rgba(255, 255, 255, 0.16); color: #cbd5e1; font-size: 11px; pointer-events: auto; opacity: 0.28; transition: opacity 0.16s ease; user-select: none; }',
+    '.jp-vod-wrap:hover .jp-vod-bar, .jp-vod-wrap.jp-bar-pinned .jp-vod-bar { opacity: 1; }',
+    '.jp-vod-drag { cursor: grab; padding: 0 4px; color: #94a3b8; font-weight: 700; }',
+    '.jp-vod-drag:active { cursor: grabbing; }',
+    '.jp-vod-tag { padding: 1px 6px; border-radius: 999px; background: rgba(79, 70, 229, 0.35); color: #c7d2fe; font-size: 10.5px; font-weight: 600; }',
+    '.jp-vod-btn { all: unset; cursor: pointer; padding: 1px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); color: #f1f5f9; font-size: 11px; line-height: 1.5; }',
+    '.jp-vod-btn:hover { background: #4f46e5; color: #fff; }',
+    '.jp-vod-btn.jp-on { background: #4f46e5; color: #fff; }',
+    '.jp-vod-btn.jp-saved { background: #059669; color: #fff; }',
+    '.jp-vod-box { background: rgba(10, 12, 20, var(--jp-vod-bg-alpha, 0.8)); backdrop-filter: blur(5px); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 11px; padding: 7px 16px; text-align: center; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); pointer-events: auto; cursor: default; max-width: 100%; transition: border-color 0.15s ease; }',
+    '.jp-vod-wrap.jp-ab-active .jp-vod-box { border-color: rgba(56, 189, 248, 0.75); }',
+    '.jp-vod-wrap.jp-paused-hover .jp-vod-box { border-color: rgba(251, 191, 36, 0.65); }',
+    '.jp-vod-ja { font-size: var(--jp-vod-font, 20px); line-height: 1.55; color: #ffffff; font-weight: 500; margin: 0; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); word-break: break-word; }',
+    '.jp-vod-ja ruby rt { font-size: 0.48em; color: #fde68a; font-weight: 400; user-select: none; }',
+    '.jp-vod-tok { display: inline; pointer-events: auto; cursor: pointer; border-radius: 4px; padding: 0 1px; transition: background 0.1s ease, color 0.1s ease; }',
+    '.jp-vod-tok:hover { background: rgba(99, 102, 241, 0.48); color: #fef08a; }',
+    '.jp-vod-plain { pointer-events: auto; }',
+    '.jp-vod-zh { font-size: calc(var(--jp-vod-font, 20px) * 0.76); line-height: 1.45; color: #93c5fd; margin: 4px 0 0; min-height: 1.45em; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); transition: opacity 0.14s ease; }',
+    '.jp-vod-zh.jp-pending { opacity: 0.48; }',
+    '.jp-vod-zh.jp-zh-off { display: none; }',
+  ].join('\n');
+
+  const vodState = {
+    active: false,
+    gen: 0,
+    platform: 'none',
+    videoId: '',
+    cues: [],
+    activeIndex: -1,
+    renderedCueKey: '',
+    renderedZh: '',
+    bilingualOn: true,
+    furiganaOn: false,
+    autoPauseVideo: true,
+    offsetSec: 0,
+    fontSizePx: 20,
+    bgOpacity: 0.8,
+    posLeftPct: null,
+    posBottomPct: null,
+    pausedByUs: false,
+    hoveringBox: false,
+    bubbleOpen: false,
+    abLoopActive: false,
+    abStart: -1,
+    abEnd: -1,
+    abTimer: null,
+    rafId: 0,
+    videoEl: null,
+    onTimeUpdate: null,
+    onFullscreenChange: null,
+    twitchMo: null,
+    nativeHiddenEls: [],
+    onWordLookup: null,
+    isBubbleOpen: null,
+    onHint: null,
+    hostEl: null,
+    shadowRoot: null,
+    wrapEl: null,
+    boxEl: null,
+    jaEl: null,
+    zhEl: null,
+    biBtnEl: null,
+    furiBtnEl: null,
+    offsetLabelEl: null,
+    abBtnEl: null,
+    saveBtnEl: null,
+    furiCache: new Map(),
+    prefetcher: null,
+    transcriptPushed: false,
+  };
+
+  function vodAttachEventShield(el) {
+    if (!el || el.__jptVodShielded) return;
+    el.__jptVodShielded = true;
+    for (let i = 0; i < VOD_SHIELD_EVENTS.length; i++) {
+      const evType = VOD_SHIELD_EVENTS[i];
+      try {
+        el.addEventListener(evType, function (e) {
+          if (!e) return;
+          if (evType === 'click' || evType === 'dblclick') {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+          }
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        }, false);
+      } catch (_) {}
+    }
+  }
+
+  function vodLoadPrefs() {
+    try {
+      if (global && global.chrome && global.chrome.storage && global.chrome.storage.local &&
+          typeof global.chrome.storage.local.get === 'function') {
+        return Promise.resolve(global.chrome.storage.local.get([VOD_PREFS_KEY, 'jpSettings'])).then(function (bag) {
+          const p = bag && bag[VOD_PREFS_KEY];
+          if (p && typeof p === 'object') {
+            if (typeof p.bilingualOn === 'boolean') vodState.bilingualOn = p.bilingualOn;
+            if (typeof p.furiganaOn === 'boolean') vodState.furiganaOn = p.furiganaOn;
+            if (isFinite(Number(p.fontSizePx))) vodState.fontSizePx = Math.max(14, Math.min(34, Number(p.fontSizePx)));
+            if (isFinite(Number(p.bgOpacity))) vodState.bgOpacity = Math.max(0.2, Math.min(0.95, Number(p.bgOpacity)));
+            if (isFinite(Number(p.posLeftPct))) vodState.posLeftPct = Math.max(5, Math.min(95, Number(p.posLeftPct)));
+            if (isFinite(Number(p.posBottomPct))) vodState.posBottomPct = Math.max(3, Math.min(88, Number(p.posBottomPct)));
+          }
+        }).catch(function () {});
+      }
+    } catch (_) {}
+    return Promise.resolve();
+  }
+
+  function vodSavePrefs() {
+    try {
+      if (global && global.chrome && global.chrome.storage && global.chrome.storage.local &&
+          typeof global.chrome.storage.local.set === 'function') {
+        const bag = {};
+        bag[VOD_PREFS_KEY] = {
+          bilingualOn: vodState.bilingualOn,
+          furiganaOn: vodState.furiganaOn,
+          fontSizePx: vodState.fontSizePx,
+          bgOpacity: vodState.bgOpacity,
+          posLeftPct: vodState.posLeftPct,
+          posBottomPct: vodState.posBottomPct,
+        };
+        const p = global.chrome.storage.local.set(bag);
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      }
+    } catch (_) {}
+  }
+
+  function vodGetPlayerContainer(doc) {
+    const d = doc || (typeof document !== 'undefined' ? document : null);
+    if (!d || typeof d.querySelector !== 'function') return null;
+    if (d.fullscreenElement && d.fullscreenElement.nodeType === 1) return d.fullscreenElement;
+    return (
+      d.querySelector('.html5-video-player') ||
+      d.querySelector('[data-a-target="video-player"] .video-player__container') ||
+      d.querySelector('[data-a-target="video-player"]') ||
+      d.querySelector('.video-player__container') ||
+      (vodState.videoEl && vodState.videoEl.parentElement) ||
+      null
+    );
+  }
+
+  function vodDimNativeCaptions(doc) {
+    const d = doc || (typeof document !== 'undefined' ? document : null);
+    if (!d || typeof d.querySelector !== 'function') return;
+    const sels = vodState.platform === 'twitch'
+      ? ['[data-a-target="player-captions-container"]', '.player-captions-container']
+      : ['.ytp-caption-window-container'];
+    for (let i = 0; i < sels.length; i++) {
+      const el = d.querySelector(sels[i]);
+      if (!el || el.__jptVodDimmed) continue;
+      try {
+        el.__jptVodDimmed = true;
+        el.__jptVodPrevOpacity = el.style ? el.style.opacity : '';
+        el.__jptVodPrevPE = el.style ? el.style.pointerEvents : '';
+        if (el.style && typeof el.style.setProperty === 'function') {
+          el.style.setProperty('opacity', '0.01', 'important');
+          el.style.setProperty('pointer-events', 'none', 'important');
+        }
+        vodState.nativeHiddenEls.push(el);
+      } catch (_) {}
+    }
+  }
+
+  function vodRestoreNativeCaptions() {
+    for (let i = 0; i < vodState.nativeHiddenEls.length; i++) {
+      const el = vodState.nativeHiddenEls[i];
+      if (!el) continue;
+      try {
+        el.__jptVodDimmed = false;
+        if (el.style && typeof el.style.removeProperty === 'function') {
+          el.style.removeProperty('opacity');
+          el.style.removeProperty('pointer-events');
+        }
+        if (el.style && el.__jptVodPrevOpacity) el.style.opacity = el.__jptVodPrevOpacity;
+        if (el.style && el.__jptVodPrevPE) el.style.pointerEvents = el.__jptVodPrevPE;
+      } catch (_) {}
+    }
+    vodState.nativeHiddenEls.length = 0;
+  }
+
+  function vodApplyVisualPrefs() {
+    if (!vodState.wrapEl) return;
+    try {
+      vodState.wrapEl.style.setProperty('--jp-vod-font', vodState.fontSizePx + 'px');
+      vodState.wrapEl.style.setProperty('--jp-vod-bg-alpha', String(vodState.bgOpacity));
+      if (vodState.posLeftPct != null) {
+        vodState.wrapEl.style.left = vodState.posLeftPct + '%';
+      }
+      if (vodState.posBottomPct != null) {
+        vodState.wrapEl.style.bottom = vodState.posBottomPct + '%';
+      }
+      if (vodState.biBtnEl) vodState.biBtnEl.classList.toggle('jp-on', vodState.bilingualOn);
+      if (vodState.furiBtnEl) vodState.furiBtnEl.classList.toggle('jp-on', vodState.furiganaOn);
+      if (vodState.zhEl) vodState.zhEl.classList.toggle('jp-zh-off', !vodState.bilingualOn);
+      if (vodState.offsetLabelEl) {
+        const s = vodState.offsetSec;
+        vodState.offsetLabelEl.textContent = (s >= 0 ? '+' : '') + s.toFixed(1) + 's';
+      }
+    } catch (_) {}
+  }
+
+  function vodPauseForStudy() {
+    if (!vodState.autoPauseVideo) return;
+    const v = vodState.videoEl || findActiveMediaElement(typeof document !== 'undefined' ? document : null, null);
+    if (!v) return;
+    try {
+      if (!v.paused) {
+        v.pause();
+        vodState.pausedByUs = true;
+        if (vodState.wrapEl && vodState.wrapEl.classList) vodState.wrapEl.classList.add('jp-paused-hover');
+      }
+    } catch (_) {}
+  }
+
+  function vodMaybeResumeAfterStudy() {
+    const bubbleOpen = vodState.bubbleOpen || (typeof vodState.isBubbleOpen === 'function' && vodState.isBubbleOpen());
+    if (vodState.hoveringBox || bubbleOpen) return;
+    if (!vodState.pausedByUs) return;
+    vodState.pausedByUs = false;
+    if (vodState.wrapEl && vodState.wrapEl.classList) vodState.wrapEl.classList.remove('jp-paused-hover');
+    const v = vodState.videoEl || findActiveMediaElement(typeof document !== 'undefined' ? document : null, null);
+    if (v && v.paused && typeof v.play === 'function') {
+      try {
+        const p = v.play();
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      } catch (_) {}
+    }
+  }
+
+  function vodStopAbLoop() {
+    vodState.abLoopActive = false;
+    vodState.abStart = -1;
+    vodState.abEnd = -1;
+    if (vodState.abTimer) {
+      clearInterval(vodState.abTimer);
+      vodState.abTimer = null;
+    }
+    if (vodState.wrapEl && vodState.wrapEl.classList) vodState.wrapEl.classList.remove('jp-ab-active');
+    if (vodState.abBtnEl && vodState.abBtnEl.classList) vodState.abBtnEl.classList.remove('jp-on');
+  }
+
+  function vodToggleCueAbLoop(cue) {
+    if (vodState.abLoopActive) {
+      vodStopAbLoop();
+      return { active: false, message: '已关闭单句 AB 循环' };
+    }
+    const c = cue || (vodState.activeIndex >= 0 ? vodState.cues[vodState.activeIndex] : null);
+    const v = vodState.videoEl;
+    if (!c || !v) return { active: false, message: '当前无可用字幕句' };
+    const a = Math.max(0, c.from - vodState.offsetSec - 0.08);
+    const b = Math.max(a + 0.4, c.to - vodState.offsetSec + 0.12);
+    vodState.abLoopActive = true;
+    vodState.abStart = a;
+    vodState.abEnd = b;
+    try {
+      v.currentTime = a;
+      if (v.paused && v.play) v.play().catch(function () {});
+    } catch (_) {}
+    if (vodState.wrapEl && vodState.wrapEl.classList) vodState.wrapEl.classList.add('jp-ab-active');
+    if (vodState.abBtnEl && vodState.abBtnEl.classList) vodState.abBtnEl.classList.add('jp-on');
+    vodState.abTimer = setInterval(function () {
+      if (!vodState.abLoopActive || !vodState.videoEl) { vodStopAbLoop(); return; }
+      try {
+        if (!vodState.videoEl.paused && vodState.videoEl.currentTime >= vodState.abEnd) {
+          vodState.videoEl.currentTime = vodState.abStart;
+        }
+      } catch (_) {}
+    }, 40);
+    return { active: true, message: '🔁 单句 AB 循环已开启' };
+  }
+
+  async function vodSaveCurrentSentenceCard(btnEl) {
+    const c = vodState.activeIndex >= 0 ? vodState.cues[vodState.activeIndex] : null;
+    if (!c || !c.text) return { ok: false, error: 'NO_ACTIVE_CUE' };
+    const href = typeof location !== 'undefined' ? location.href : '';
+    const title = typeof document !== 'undefined' ? document.title : '';
+    const sec = Math.max(0, Math.floor(c.from || (vodState.videoEl ? vodState.videoEl.currentTime : 0)));
+    const tsUrl = buildVodTimestampUrl(href, sec, vodState.platform);
+    const tag = vodState.platform === 'twitch' ? '#Twitch' : '#YouTube';
+    const zh = c.zh || (vodState.prefetcher && vodState.prefetcher.cache.get(c.text)) || '';
+
+    // 尝试无痛捕获伴音（优先已激活的环形缓冲，其次非 CORS 伴音切片；失败则纯句卡落库）
+    let audioWavBase64 = '';
+    let durationMs = Math.max(1000, Math.round((c.to - c.from) * 1000) || 3500);
+    try {
+      const ringRes = await vodSendRuntimeMsg({ type: 'LIVE_RING_SLICE_WAV', durationMs: Math.min(6000, durationMs) });
+      if (ringRes && ringRes.ok && ringRes.dataUrl && ringRes.captureMode !== 'offscreen-synth-fallback') {
+        audioWavBase64 = ringRes.base64 || String(ringRes.dataUrl).replace(/^data:audio\/[^;]+;base64,/i, '');
+        durationMs = Number(ringRes.durationMs) || durationMs;
+      }
+    } catch (_) {}
+
+    const entry = {
+      word: c.text.slice(0, 60),
+      kana: '',
+      meaning: zh || '视频原句卡片',
+      sentence: c.text,
+      translation: zh,
+      title: title,
+      sourceTitle: title,
+      url: tsUrl || href,
+      sourceUrl: tsUrl || href,
+      sourceType: vodState.platform || 'youtube',
+      videoTime: sec,
+      t: sec,
+      type: 'sentence',
+      tags: [tag, '视频句卡'],
+    };
+
+    let res = null;
+    if (audioWavBase64) {
+      res = await vodSendRuntimeMsg({
+        type: 'ADD_VOCAB_WITH_AUDIO',
+        entry: entry,
+        audioWavBase64: audioWavBase64,
+        durationMs: durationMs,
+      });
+    } else {
+      res = await vodSendRuntimeMsg({ type: 'SAVE_WORD', entry: entry });
+    }
+    if (btnEl) {
+      const orig = btnEl.textContent;
+      btnEl.textContent = (res && res.ok !== false) ? '✓ 已存句' : '存句失败';
+      if (res && res.ok !== false) btnEl.classList.add('jp-saved');
+      setTimeout(function () {
+        btnEl.textContent = orig;
+        btnEl.classList.remove('jp-saved');
+      }, 1500);
+    }
+    return res || { ok: false };
+  }
+
+  function vodRenderCueJa(doc, text, furiTokens) {
+    if (!vodState.jaEl || !doc) return;
+    while (vodState.jaEl.firstChild) vodState.jaEl.removeChild(vodState.jaEl.firstChild);
+    const furiMap = new Map();
+    if (Array.isArray(furiTokens)) {
+      for (let i = 0; i < furiTokens.length; i++) {
+        const ft = furiTokens[i];
+        const w = ft && (ft.surface || ft.w || ft.word);
+        const r = ft && (ft.reading || ft.kana);
+        if (w && r && r !== w && ft.state !== 'hidden') furiMap.set(w, r);
+      }
+    }
+    const toks = tokenizeVodCueText(text);
+    for (let i = 0; i < toks.length; i++) {
+      const tok = toks[i];
+      const sp = doc.createElement('span');
+      if (tok.isWord) {
+        sp.className = 'jp-vod-tok';
+        sp.setAttribute('data-surface', tok.surface);
+        sp.setAttribute('data-word', tok.lemma || tok.surface);
+      } else {
+        sp.className = 'jp-vod-plain';
+      }
+      const reading = vodState.furiganaOn ? furiMap.get(tok.surface) : '';
+      if (reading && /[\u4E00-\u9FAF々]/.test(tok.surface)) {
+        const rb = doc.createElement('ruby');
+        rb.appendChild(doc.createTextNode(tok.surface));
+        const rt = doc.createElement('rt');
+        rt.textContent = reading;
+        rb.appendChild(rt);
+        sp.appendChild(rb);
+      } else {
+        sp.textContent = tok.surface;
+      }
+      vodState.jaEl.appendChild(sp);
+    }
+  }
+
+  async function vodEnsureFuriganaForText(doc, text) {
+    if (!vodState.furiganaOn || !text) return;
+    if (vodState.furiCache.has(text)) {
+      vodRenderCueJa(doc, text, vodState.furiCache.get(text));
+      return;
+    }
+    const res = await vodSendRuntimeMsg({ type: 'FURIGANA_ANNOTATE_BATCH', texts: [text], includePitch: false });
+    const arr = res && (res.paragraphs || res.results || res.items || res.annotations);
+    const first = Array.isArray(arr) && arr[0] ? (Array.isArray(arr[0]) ? arr[0] : (arr[0].tokens || arr[0].items || [])) : [];
+    if (first.length) {
+      if (vodState.furiCache.size >= 300) vodState.furiCache.delete(vodState.furiCache.keys().next().value);
+      vodState.furiCache.set(text, first);
+      const activeCue = vodState.activeIndex >= 0 ? vodState.cues[vodState.activeIndex] : null;
+      if (activeCue && activeCue.text === text) {
+        vodRenderCueJa(doc, text, first);
+      }
+    }
+  }
+
+  function vodEnsureOverlayMounted(doc) {
+    const d = doc || (typeof document !== 'undefined' ? document : null);
+    if (!d) return false;
+    const player = vodGetPlayerContainer(d);
+    if (!player) return false;
+    if (vodState.hostEl && vodState.hostEl.parentNode === player && vodState.shadowRoot) return true;
+    if (vodState.hostEl && vodState.hostEl.remove) {
+      try { vodState.hostEl.remove(); } catch (_) {}
+    }
+
+    const host = d.createElement('div');
+    host.setAttribute('data-jpt-vod-host', '1');
+    host.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:62;pointer-events:none;overflow:visible;';
+    const shadow = host.attachShadow({ mode: 'closed' });
+
+    const styleEl = d.createElement('style');
+    styleEl.textContent = VOD_OVERLAY_CSS;
+    shadow.appendChild(styleEl);
+
+    const wrap = d.createElement('div');
+    wrap.className = 'jp-vod-wrap jp-hidden';
+
+    const bar = d.createElement('div');
+    bar.className = 'jp-vod-bar';
+    vodAttachEventShield(bar);
+
+    const dragHandle = d.createElement('span');
+    dragHandle.className = 'jp-vod-drag';
+    dragHandle.textContent = '⋮⋮';
+    dragHandle.title = '拖动字幕位置';
+    bar.appendChild(dragHandle);
+
+    const tag = d.createElement('span');
+    tag.className = 'jp-vod-tag';
+    tag.textContent = 'VOD 双语';
+    bar.appendChild(tag);
+
+    const biBtn = d.createElement('button');
+    biBtn.type = 'button';
+    biBtn.className = 'jp-vod-btn' + (vodState.bilingualOn ? ' jp-on' : '');
+    biBtn.textContent = '译';
+    biBtn.title = '切换中文字幕 (Alt+T)';
+    biBtn.addEventListener('click', function () {
+      vodState.bilingualOn = !vodState.bilingualOn;
+      vodApplyVisualPrefs();
+      vodSavePrefs();
+      if (vodState.bilingualOn) vodSyncTick(d);
+    });
+    bar.appendChild(biBtn);
+
+    const furiBtn = d.createElement('button');
+    furiBtn.type = 'button';
+    furiBtn.className = 'jp-vod-btn' + (vodState.furiganaOn ? ' jp-on' : '');
+    furiBtn.textContent = 'ふ';
+    furiBtn.title = '切换字幕假名注音';
+    furiBtn.addEventListener('click', function () {
+      vodState.furiganaOn = !vodState.furiganaOn;
+      vodApplyVisualPrefs();
+      vodSavePrefs();
+      const cur = vodState.activeIndex >= 0 ? vodState.cues[vodState.activeIndex] : null;
+      if (cur) {
+        vodRenderCueJa(d, cur.text, vodState.furiCache.get(cur.text) || null);
+        if (vodState.furiganaOn) vodEnsureFuriganaForText(d, cur.text).catch(function () {});
+      }
+    });
+    bar.appendChild(furiBtn);
+
+    const offMinus = d.createElement('button');
+    offMinus.type = 'button';
+    offMinus.className = 'jp-vod-btn';
+    offMinus.textContent = '−0.5s';
+    offMinus.title = '字幕提前 0.5 秒';
+    offMinus.addEventListener('click', function () {
+      vodState.offsetSec = Math.max(-5, Math.round((vodState.offsetSec - 0.5) * 10) / 10);
+      vodApplyVisualPrefs();
+      vodSyncTick(d);
+    });
+    bar.appendChild(offMinus);
+
+    const offLbl = d.createElement('button');
+    offLbl.type = 'button';
+    offLbl.className = 'jp-vod-btn';
+    offLbl.textContent = '+0.0s';
+    offLbl.title = '点击归零字幕偏移';
+    offLbl.addEventListener('click', function () {
+      vodState.offsetSec = 0;
+      vodApplyVisualPrefs();
+      vodSyncTick(d);
+    });
+    bar.appendChild(offLbl);
+
+    const offPlus = d.createElement('button');
+    offPlus.type = 'button';
+    offPlus.className = 'jp-vod-btn';
+    offPlus.textContent = '+0.5s';
+    offPlus.title = '字幕延后 0.5 秒';
+    offPlus.addEventListener('click', function () {
+      vodState.offsetSec = Math.min(5, Math.round((vodState.offsetSec + 0.5) * 10) / 10);
+      vodApplyVisualPrefs();
+      vodSyncTick(d);
+    });
+    bar.appendChild(offPlus);
+
+    const abBtn = d.createElement('button');
+    abBtn.type = 'button';
+    abBtn.className = 'jp-vod-btn';
+    abBtn.textContent = '🔁';
+    abBtn.title = '单句 40ms AB 循环 (Alt+L)';
+    abBtn.addEventListener('click', function () {
+      const r = vodToggleCueAbLoop();
+      if (typeof vodState.onHint === 'function' && r.message) vodState.onHint(r.message);
+    });
+    bar.appendChild(abBtn);
+
+    const saveBtn = d.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'jp-vod-btn';
+    saveBtn.textContent = '★ 存句';
+    saveBtn.title = '一键收藏当前双语句卡（含视频时间戳与原声）';
+    saveBtn.addEventListener('click', function () {
+      vodSaveCurrentSentenceCard(saveBtn).catch(function () {});
+    });
+    bar.appendChild(saveBtn);
+
+    const fontDown = d.createElement('button');
+    fontDown.type = 'button';
+    fontDown.className = 'jp-vod-btn';
+    fontDown.textContent = 'A-';
+    fontDown.title = '缩小字幕';
+    fontDown.addEventListener('click', function () {
+      vodState.fontSizePx = Math.max(14, vodState.fontSizePx - 2);
+      vodApplyVisualPrefs();
+      vodSavePrefs();
+    });
+    bar.appendChild(fontDown);
+
+    const fontUp = d.createElement('button');
+    fontUp.type = 'button';
+    fontUp.className = 'jp-vod-btn';
+    fontUp.textContent = 'A+';
+    fontUp.title = '放大字幕';
+    fontUp.addEventListener('click', function () {
+      vodState.fontSizePx = Math.min(34, vodState.fontSizePx + 2);
+      vodApplyVisualPrefs();
+      vodSavePrefs();
+    });
+    bar.appendChild(fontUp);
+
+    // 拖拽移动字幕位置
+    dragHandle.addEventListener('mousedown', function (e) {
+      if (!e || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const pr = player.getBoundingClientRect();
+      if (!pr || !pr.width || !pr.height) return;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const curLeftPct = vodState.posLeftPct != null ? vodState.posLeftPct : 50;
+      const curBottomPct = vodState.posBottomPct != null ? vodState.posBottomPct : 10;
+      const onMove = function (ev) {
+        const dx = ((ev.clientX - startX) / pr.width) * 100;
+        const dy = ((startY - ev.clientY) / pr.height) * 100;
+        vodState.posLeftPct = Math.max(10, Math.min(90, Math.round((curLeftPct + dx) * 10) / 10));
+        vodState.posBottomPct = Math.max(3, Math.min(85, Math.round((curBottomPct + dy) * 10) / 10));
+        vodApplyVisualPrefs();
+      };
+      const onUp = function () {
+        try {
+          if (typeof window !== 'undefined') {
+            window.removeEventListener('mousemove', onMove, true);
+            window.removeEventListener('mouseup', onUp, true);
+          }
+        } catch (_) {}
+        vodSavePrefs();
+      };
+      if (typeof window !== 'undefined') {
+        window.addEventListener('mousemove', onMove, true);
+        window.addEventListener('mouseup', onUp, true);
+      }
+    });
+
+    const box = d.createElement('div');
+    box.className = 'jp-vod-box';
+    vodAttachEventShield(box);
+
+    const jaEl = d.createElement('p');
+    jaEl.className = 'jp-vod-ja';
+    const zhEl = d.createElement('p');
+    zhEl.className = 'jp-vod-zh' + (vodState.bilingualOn ? '' : ' jp-zh-off');
+    box.appendChild(jaEl);
+    box.appendChild(zhEl);
+
+    wrap.addEventListener('mouseenter', function () {
+      vodState.hoveringBox = true;
+      vodPauseForStudy();
+    });
+    wrap.addEventListener('mouseleave', function () {
+      vodState.hoveringBox = false;
+      vodMaybeResumeAfterStudy();
+    });
+
+    box.addEventListener('click', function (e) {
+      const target = e && e.target;
+      const tokEl = target && typeof target.closest === 'function' ? target.closest('.jp-vod-tok') : null;
+      if (!tokEl) return;
+      const word = String(tokEl.getAttribute('data-surface') || tokEl.getAttribute('data-word') || tokEl.textContent || '').trim();
+      if (!word || !looksJaVod(word)) return;
+      vodPauseForStudy();
+      vodState.bubbleOpen = true;
+      const rect = typeof tokEl.getBoundingClientRect === 'function'
+        ? tokEl.getBoundingClientRect()
+        : { left: 200, top: 200, right: 240, bottom: 224, width: 40, height: 24 };
+      const curCue = vodState.activeIndex >= 0 ? vodState.cues[vodState.activeIndex] : null;
+      const detail = {
+        word: word,
+        lemma: String(tokEl.getAttribute('data-word') || word),
+        sentence: (curCue && curCue.text) || word,
+        rect: rect,
+        videoTime: curCue ? Math.floor(curCue.from) : (vodState.videoEl ? Math.floor(vodState.videoEl.currentTime) : null),
+        cue: curCue,
+        source: 'vod-sub',
+      };
+      if (typeof vodState.onWordLookup === 'function') {
+        try { vodState.onWordLookup(detail); return; } catch (_) {}
+      }
+      try {
+        if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('jpt:live-lookup', { detail: detail }));
+        }
+      } catch (_) {}
+    });
+
+    wrap.appendChild(bar);
+    wrap.appendChild(box);
+    shadow.appendChild(wrap);
+    player.appendChild(host);
+
+    vodState.hostEl = host;
+    vodState.shadowRoot = shadow;
+    vodState.wrapEl = wrap;
+    vodState.boxEl = box;
+    vodState.jaEl = jaEl;
+    vodState.zhEl = zhEl;
+    vodState.biBtnEl = biBtn;
+    vodState.furiBtnEl = furiBtn;
+    vodState.offsetLabelEl = offLbl;
+    vodState.abBtnEl = abBtn;
+    vodState.saveBtnEl = saveBtn;
+    vodApplyVisualPrefs();
+    return true;
+  }
+
+  function vodPushTranscriptToSidepanel() {
+    if (!vodState.cues.length || vodState.transcriptPushed) return;
+    vodState.transcriptPushed = true;
+    const href = typeof location !== 'undefined' ? location.href : '';
+    const title = typeof document !== 'undefined' ? document.title : '';
+    const maxPush = Math.min(vodState.cues.length, 400);
+    const payloadCues = [];
+    for (let i = 0; i < maxPush; i++) {
+      const c = vodState.cues[i];
+      payloadCues.push({
+        id: 'vod_' + (vodState.videoId || vodState.platform) + '_' + i,
+        text: c.text,
+        zh: c.zh || '',
+        translation: c.zh || '',
+        startSec: c.from,
+        endSec: c.to,
+        durationMs: Math.max(500, Math.round((c.to - c.from) * 1000)),
+        isFinal: true,
+        source: vodState.platform + '-vod',
+        platform: vodState.platform,
+        sourceUrl: buildVodTimestampUrl(href, c.from, vodState.platform),
+        sourceTitle: title,
+      });
+    }
+    vodSendRuntimeMsg({
+      type: 'VOD_TRANSCRIPT_LOAD',
+      platform: vodState.platform,
+      videoId: vodState.videoId,
+      title: title,
+      url: href,
+      cues: payloadCues,
+    });
+  }
+
+  function vodSyncTick(doc) {
+    if (!vodState.active || !vodState.cues.length) return;
+    const d = doc || (typeof document !== 'undefined' ? document : null);
+    const v = vodState.videoEl || findActiveMediaElement(d, null);
+    if (!v) return;
+    vodState.videoEl = v;
+    const t = (Number(v.currentTime) || 0) + vodState.offsetSec;
+    const hit = findActiveCueAt(vodState.cues, t);
+    vodState.activeIndex = hit.index;
+
+    if (!vodEnsureOverlayMounted(d) || !vodState.wrapEl) return;
+    if (!hit.cue || !hit.cue.text) {
+      if (!vodState.hoveringBox && !vodState.bubbleOpen) {
+        vodState.wrapEl.classList.add('jp-hidden');
+        vodState.renderedCueKey = '';
+      }
+      return;
+    }
+
+    vodDimNativeCaptions(d);
+    vodState.wrapEl.classList.remove('jp-hidden');
+
+    const key = hit.index + '|' + hit.cue.text;
+    if (key !== vodState.renderedCueKey) {
+      vodState.renderedCueKey = key;
+      vodRenderCueJa(d, hit.cue.text, vodState.furiCache.get(hit.cue.text) || null);
+      if (vodState.furiganaOn) vodEnsureFuriganaForText(d, hit.cue.text).catch(function () {});
+    }
+
+    if (vodState.bilingualOn && vodState.zhEl) {
+      const zh = hit.cue.zh || (vodState.prefetcher && vodState.prefetcher.cache.get(hit.cue.text)) || '';
+      if (zh) {
+        vodState.renderedZh = zh;
+        vodState.zhEl.textContent = zh;
+        vodState.zhEl.classList.remove('jp-pending');
+      } else {
+        // 保留上一条译文并淡化，防止垂直高度跳动闪烁
+        if (!vodState.zhEl.textContent) vodState.zhEl.textContent = vodState.renderedZh || '…';
+        vodState.zhEl.classList.add('jp-pending');
+      }
+      if (vodState.prefetcher) {
+        vodState.prefetcher.prefetchAround(vodState.cues, hit.index, t, function (translatedIdx, translatedZh) {
+          if (!vodState.active) return;
+          if (translatedIdx === vodState.activeIndex && vodState.zhEl) {
+            vodState.renderedZh = translatedZh;
+            vodState.zhEl.textContent = translatedZh;
+            vodState.zhEl.classList.remove('jp-pending');
+          }
+        });
+      }
+    }
+  }
+
+  function destroyVodSubtitles() {
+    vodState.gen++;
+    vodState.active = false;
+    vodStopAbLoop();
+    if (vodState.prefetcher) vodState.prefetcher.reset();
+    if (vodState.rafId && typeof cancelAnimationFrame === 'function') {
+      try { cancelAnimationFrame(vodState.rafId); } catch (_) {}
+    }
+    vodState.rafId = 0;
+    if (vodState.videoEl && vodState.onTimeUpdate) {
+      try { vodState.videoEl.removeEventListener('timeupdate', vodState.onTimeUpdate); } catch (_) {}
+    }
+    if (vodState.onFullscreenChange && typeof document !== 'undefined') {
+      try { document.removeEventListener('fullscreenchange', vodState.onFullscreenChange); } catch (_) {}
+    }
+    if (vodState.twitchMo) {
+      try { vodState.twitchMo.disconnect(); } catch (_) {}
+      vodState.twitchMo = null;
+    }
+    vodState.onTimeUpdate = null;
+    vodState.onFullscreenChange = null;
+    vodState.videoEl = null;
+    vodState.cues = [];
+    vodState.activeIndex = -1;
+    vodState.renderedCueKey = '';
+    vodState.renderedZh = '';
+    vodState.pausedByUs = false;
+    vodState.hoveringBox = false;
+    vodState.bubbleOpen = false;
+    vodState.transcriptPushed = false;
+    vodRestoreNativeCaptions();
+    if (vodState.hostEl && vodState.hostEl.remove) {
+      try { vodState.hostEl.remove(); } catch (_) {}
+    }
+    vodState.hostEl = null;
+    vodState.shadowRoot = null;
+    vodState.wrapEl = null;
+    return true;
+  }
+
+  async function initVodSubtitles(opts) {
+    const o = (opts && typeof opts === 'object') ? opts : {};
+    const d = o.document || (typeof document !== 'undefined' ? document : null);
+    const w = o.window || (typeof window !== 'undefined' ? window : null);
+    const href = o.url || (w && w.location && w.location.href) || (typeof location !== 'undefined' ? location.href : '');
+    const platform = o.platform || detectVideoPlatform(href, d);
+
+    // 仅在 YouTube VOD (/watch) 或 Twitch VOD (/videos/*, /clip/*) 启动；直播交由 content-live.js
+    if (platform !== 'youtube' && platform !== 'twitch') {
+      destroyVodSubtitles();
+      return { ok: false, reason: 'UNSUPPORTED_PLATFORM', cueCount: 0 };
+    }
+    if (isLivestream(href, d)) {
+      destroyVodSubtitles();
+      return { ok: false, reason: 'IS_LIVESTREAM', cueCount: 0 };
+    }
+
+    const autoPauseOpt = typeof o.autoPauseVideo === 'boolean'
+      ? o.autoPauseVideo
+      : (typeof o.autoPause === 'boolean' ? o.autoPause : undefined);
+    const vid = platform === 'youtube' ? extractYouTubeVideoId(href) : href;
+    if (vodState.active && vodState.platform === platform && vodState.videoId === vid && vodState.cues.length) {
+      if (typeof autoPauseOpt === 'boolean') vodState.autoPauseVideo = autoPauseOpt;
+      if (typeof o.onWordLookup === 'function') vodState.onWordLookup = o.onWordLookup;
+      if (typeof o.isBubbleOpen === 'function') vodState.isBubbleOpen = o.isBubbleOpen;
+      return { ok: true, reused: true, cueCount: vodState.cues.length };
+    }
+
+    destroyVodSubtitles();
+    const myGen = ++vodState.gen;
+    vodState.active = true;
+    vodState.platform = platform;
+    vodState.videoId = vid;
+    if (typeof o.onWordLookup === 'function') vodState.onWordLookup = o.onWordLookup;
+    if (typeof o.isBubbleOpen === 'function') vodState.isBubbleOpen = o.isBubbleOpen;
+    if (typeof o.onHint === 'function') vodState.onHint = o.onHint;
+    if (typeof autoPauseOpt === 'boolean') vodState.autoPauseVideo = autoPauseOpt;
+    if (typeof o.bilingualOn === 'boolean') vodState.bilingualOn = o.bilingualOn;
+
+    await vodLoadPrefs();
+    if (myGen !== vodState.gen) return { ok: false, reason: 'CANCELLED', cueCount: 0 };
+
+    const sendFn = typeof o.sendMessage === 'function' ? o.sendMessage : vodSendRuntimeMsg;
+    vodState.prefetcher = createVodTranslationPrefetcher(sendFn, { batchSize: 12, lookaheadSec: 30 });
+
+    let cues = [];
+    if (Array.isArray(o.cues) && o.cues.length) {
+      cues = o.cues.map(function (c, i) {
+        const st = Number(c.from != null ? c.from : (c.start != null ? c.start : c.startTime)) || 0;
+        const en = Number(c.to != null ? c.to : (c.end != null ? c.end : c.endTime)) || (st + 3);
+        return { index: i, from: st, to: en, start: st, end: en, startTime: st, endTime: en, text: cleanSubtitleText(c.text), zh: String(c.zh || '') };
+      }).filter(function (c) { return c.text; });
+    } else if (platform === 'youtube') {
+      const fetched = await fetchYouTubeVodSubtitles(vid, d, w, o.fetchFn);
+      if (myGen !== vodState.gen) return { ok: false, reason: 'CANCELLED', cueCount: 0 };
+      if (fetched && fetched.ok && fetched.cues.length) cues = fetched.cues;
+    } else if (platform === 'twitch') {
+      const vTw = findActiveMediaElement(d, o.videoElement);
+      const tt = vTw ? cuesFromTextTracks(vTw) : [];
+      cues = tt.map(function (c, i) {
+        return { index: i, from: c.from, to: c.to, start: c.from, end: c.to, startTime: c.from, endTime: c.to, text: c.text, zh: '' };
+      });
+    }
+
+    vodState.cues = cues;
+    vodState.videoEl = findActiveMediaElement(d, o.videoElement);
+
+    // Twitch VOD 若无 <track>，挂轻量 DOM 字幕观察器将当前字幕实时入轨
+    if (platform === 'twitch' && !cues.length && d && typeof MutationObserver === 'function') {
+      const playerNode = vodGetPlayerContainer(d);
+      if (playerNode) {
+        vodState.twitchMo = new MutationObserver(function () {
+          if (!vodState.active || myGen !== vodState.gen) return;
+          const cap = d.querySelector('[data-a-target="player-captions-container"], .player-captions-container');
+          const txt = cap ? cleanSubtitleText(cap.textContent || '') : '';
+          if (!txt || !looksJaVod(txt)) return;
+          const vNow = vodState.videoEl || findActiveMediaElement(d, null);
+          const nowSec = vNow && isFinite(vNow.currentTime) ? Number(vNow.currentTime.toFixed(2)) : 0;
+          const last = vodState.cues[vodState.cues.length - 1];
+          if (last && last.text === txt) {
+            if (nowSec + 2.5 > last.to) { last.to = nowSec + 2.5; last.end = last.to; last.endTime = last.to; }
+          } else {
+            if (last && last.to > nowSec) { last.to = Math.max(last.from + 0.5, nowSec); last.end = last.to; last.endTime = last.to; }
+            vodState.cues.push({ index: vodState.cues.length, from: nowSec, to: nowSec + 3.5, start: nowSec, end: nowSec + 3.5, startTime: nowSec, endTime: nowSec + 3.5, text: txt, zh: '' });
+          }
+          vodSyncTick(d);
+        });
+        try { vodState.twitchMo.observe(playerNode, { childList: true, subtree: true, characterData: true }); } catch (_) {}
+      }
+    }
+
+    if (vodState.videoEl) {
+      vodState.onTimeUpdate = function () { vodSyncTick(d); };
+      try { vodState.videoEl.addEventListener('timeupdate', vodState.onTimeUpdate); } catch (_) {}
+    }
+
+    if (d && typeof d.addEventListener === 'function') {
+      vodState.onFullscreenChange = function () {
+        if (!vodState.active) return;
+        setTimeout(function () {
+          vodEnsureOverlayMounted(d);
+          vodSyncTick(d);
+        }, 80);
+      };
+      try { d.addEventListener('fullscreenchange', vodState.onFullscreenChange); } catch (_) {}
+    }
+
+    if (vodState.cues.length) {
+      vodEnsureOverlayMounted(d);
+      vodSyncTick(d);
+      // 首次预取前 12 句译文并推送至侧栏台词本
+      const startSec = vodState.videoEl ? (Number(vodState.videoEl.currentTime) || 0) : 0;
+      const startHit = findActiveCueAt(vodState.cues, startSec);
+      vodState.prefetcher.prefetchAround(vodState.cues, Math.max(0, startHit.index), startSec, function (idx, zh) {
+        if (idx === vodState.activeIndex && vodState.zhEl) {
+          vodState.renderedZh = zh;
+          vodState.zhEl.textContent = zh;
+          vodState.zhEl.classList.remove('jp-pending');
+        }
+      }).then(function () {
+        if (myGen === vodState.gen && vodState.active) vodPushTranscriptToSidepanel();
+      }).catch(function () {
+        if (myGen === vodState.gen && vodState.active) vodPushTranscriptToSidepanel();
+      });
+    }
+
+    return { ok: true, cueCount: vodState.cues.length, platform: platform };
+  }
+
+  function notifyVodBubbleState(isOpen) {
+    vodState.bubbleOpen = Boolean(isOpen);
+    if (vodState.bubbleOpen) {
+      vodPauseForStudy();
+    } else {
+      vodMaybeResumeAfterStudy();
+    }
+  }
+
+  /**
+   * handleVodShortcut(ev)
+   * VOD 精听快捷键分发（严守零冲突契约，仅响应 Alt 组合且屏蔽输入框/IME/Ctrl/Meta）：
+   *   · Alt+ArrowLeft  : 上一句（若已播放超过本句 1.2s 则回本句开头）
+   *   · Alt+ArrowRight : 下一句
+   *   · Alt+KeyR       : 重播当前句
+   *   · Alt+KeyL       : 开关当前句 40ms AB 循环
+   *   · Alt+KeyT       : 开关双语译文行
+   */
+  function handleVodShortcut(ev) {
+    if (!ev || !vodState.active) return { handled: false };
+    if (ev.isComposing || !ev.altKey || ev.ctrlKey || ev.metaKey) return { handled: false };
+    const t = ev.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/i.test(String(t.tagName || '')))) {
+      return { handled: false };
+    }
+    const code = String(ev.code || '');
+    const key = String(ev.key || '').toLowerCase();
+    const v = vodState.videoEl || findActiveMediaElement(typeof document !== 'undefined' ? document : null, null);
+    const cues = vodState.cues;
+
+    if (code === 'KeyT' || key === 't') {
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      vodState.bilingualOn = !vodState.bilingualOn;
+      vodApplyVisualPrefs();
+      vodSavePrefs();
+      if (vodState.bilingualOn) vodSyncTick();
+      const msg = vodState.bilingualOn ? '已开启 VOD 双语字幕' : '已隐藏 VOD 中文字幕';
+      if (typeof vodState.onHint === 'function') vodState.onHint(msg);
+      return { handled: true, action: 'toggle-bilingual', message: msg };
+    }
+
+    if (!v || !cues.length) return { handled: false };
+    const nowT = (Number(v.currentTime) || 0) + vodState.offsetSec;
+    const hit = findActiveCueAt(cues, nowT);
+
+    if (code === 'ArrowLeft' || key === 'arrowleft') {
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      let targetCue = hit.prev;
+      if (hit.cue && nowT > hit.cue.from + 1.2) targetCue = hit.cue;
+      if (!targetCue && cues.length) targetCue = cues[0];
+      if (targetCue) {
+        v.currentTime = Math.max(0, targetCue.from - vodState.offsetSec);
+        vodSyncTick();
+        if (typeof vodState.onHint === 'function') vodState.onHint('⏮ 上一句');
+        return { handled: true, action: 'prev-cue', cue: targetCue, message: '⏮ 上一句' };
+      }
+      return { handled: false };
+    }
+
+    if (code === 'ArrowRight' || key === 'arrowright') {
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      const nextCue = hit.next || (hit.index >= 0 && hit.index + 1 < cues.length ? cues[hit.index + 1] : null);
+      if (nextCue) {
+        v.currentTime = Math.max(0, nextCue.from - vodState.offsetSec);
+        vodSyncTick();
+        if (typeof vodState.onHint === 'function') vodState.onHint('⏭ 下一句');
+        return { handled: true, action: 'next-cue', cue: nextCue, message: '⏭ 下一句' };
+      }
+      return { handled: false };
+    }
+
+    if (code === 'KeyR' || key === 'r') {
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      const curCue = hit.cue || hit.prev || cues[0];
+      if (curCue) {
+        v.currentTime = Math.max(0, curCue.from - vodState.offsetSec);
+        if (v.paused && v.play) { try { v.play().catch(function () {}); } catch (_) {} }
+        vodSyncTick();
+        if (typeof vodState.onHint === 'function') vodState.onHint('↺ 重播当前句');
+        return { handled: true, action: 'replay-cue', cue: curCue, message: '↺ 重播当前句' };
+      }
+      return { handled: false };
+    }
+
+    if (code === 'KeyL' || key === 'l') {
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      const curCue = hit.cue || hit.prev || cues[0];
+      const r = vodToggleCueAbLoop(curCue);
+      if (typeof vodState.onHint === 'function' && r.message) vodState.onHint(r.message);
+      return { handled: true, action: 'toggle-ab', active: r.active, message: r.message };
+    }
+
+    return { handled: false };
+  }
+
+  function getVodStateSnapshot() {
+    return {
+      active: !!vodState.active,
+      platform: vodState.platform,
+      videoId: vodState.videoId,
+      cueCount: vodState.cues.length,
+      activeIndex: vodState.activeIndex,
+      bilingualOn: vodState.bilingualOn,
+      furiganaOn: vodState.furiganaOn,
+      autoPauseVideo: vodState.autoPauseVideo,
+      offsetSec: vodState.offsetSec,
+      pausedByUs: vodState.pausedByUs,
+      abLoopActive: vodState.abLoopActive,
+    };
+  }
+
   // —— 挂载 ——
 
   const KIT = {
@@ -1324,6 +2773,19 @@
     captureVideoScreenshotWebp: captureVideoScreenshotWebp,
     computeCaptureWindow: computeCaptureWindow,
     getLastAudioCaptureMode: getLastAudioCaptureMode,
+    // v2.0 YouTube & Twitch VOD 双语精听引擎
+    parseYouTubeJson3Subtitles: parseYouTubeJson3Subtitles,
+    pickJapaneseCaptionTrack: pickJapaneseCaptionTrack,
+    extractYouTubeCaptionTracks: extractYouTubeCaptionTracks,
+    fetchYouTubeVodSubtitles: fetchYouTubeVodSubtitles,
+    createVodTranslationPrefetcher: createVodTranslationPrefetcher,
+    tokenizeVodCueText: tokenizeVodCueText,
+    buildVodTimestampUrl: buildVodTimestampUrl,
+    initVodSubtitles: initVodSubtitles,
+    destroyVodSubtitles: destroyVodSubtitles,
+    notifyVodBubbleState: notifyVodBubbleState,
+    handleVodShortcut: handleVodShortcut,
+    getVodStateSnapshot: getVodStateSnapshot,
   };
 
   try { global.__JP_VIDEO_KIT__ = KIT; } catch (_) {}

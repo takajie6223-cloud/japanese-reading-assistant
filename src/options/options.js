@@ -25,6 +25,11 @@
     $('dailyRevMax').value = s.dailyRevMax == null ? 0 : Math.max(0, Number(s.dailyRevMax) || 0);
     $('provider').value = s.provider || 'auto';
     $('sentenceEngine').value = s.sentenceEngine || 'fast';
+    if ($('hoverModifier')) $('hoverModifier').value = s.hoverModifier || 'shift';
+    if ($('autoSpeakOnSelect')) $('autoSpeakOnSelect').checked = s.autoSpeakOnSelect !== false;
+    if ($('autoPauseVideo')) $('autoPauseVideo').checked = s.autoPauseVideo !== false;
+    if ($('vocabRecallGlow')) $('vocabRecallGlow').checked = s.vocabRecallGlow === true;
+    if ($('ttsEngine')) $('ttsEngine').value = s.ttsEngine || 'auto';
     $('ttsVoice').value = s.ttsVoiceName || '';
     $('ttsRate').value = String(s.ttsRate || 1);
     $('enableLLM').checked = !!s.enableLLM;
@@ -53,6 +58,11 @@
       autoSpeak: $('autoSpeak').checked,
       provider: $('provider').value,
       sentenceEngine: $('sentenceEngine').value || 'fast',
+      hoverModifier: ($('hoverModifier') && $('hoverModifier').value) || 'shift',
+      autoSpeakOnSelect: $('autoSpeakOnSelect') ? $('autoSpeakOnSelect').checked : true,
+      autoPauseVideo: $('autoPauseVideo') ? $('autoPauseVideo').checked : true,
+      vocabRecallGlow: $('vocabRecallGlow') ? $('vocabRecallGlow').checked : false,
+      ttsEngine: ($('ttsEngine') && $('ttsEngine').value) || 'auto',
       ttsVoiceName: $('ttsVoice').value,
       ttsRate: parseFloat($('ttsRate').value) || 1,
       enableLLM: $('enableLLM').checked,
@@ -76,15 +86,25 @@
     const patch = collectPatch();
     const res = await chrome.runtime.sendMessage({ type: 'SAVE_SETTINGS', patch }).catch(() => null);
     const el = $('llm-status');
+    const toast = $('opt-save-toast');
     if (res && res.ok) {
-      el.textContent = '设置已保存 ✓';
-      el.className = 'status';
-      setTimeout(function () {
-        if (el.textContent === '设置已保存 ✓') el.textContent = '';
-      }, 1500);
+      if (el) {
+        el.textContent = '设置已保存 ✓';
+        el.className = 'status';
+        setTimeout(function () {
+          if (el.textContent === '设置已保存 ✓') el.textContent = '';
+        }, 1500);
+      }
+      if (toast) {
+        toast.textContent = '设置已保存 ✓';
+        toast.classList.add('show');
+        setTimeout(function () { toast.classList.remove('show'); }, 1500);
+      }
     } else {
-      el.textContent = (res && res.error) || '保存失败';
-      el.className = 'status err';
+      if (el) {
+        el.textContent = (res && res.error) || '保存失败';
+        el.className = 'status err';
+      }
     }
   }
 
@@ -119,6 +139,13 @@
     await syncAllSitesUi();
   });
 
+  const FULL_CONTENT_SCRIPTS = [
+    'src/content/content-video.js',
+    'src/content/content-live.js',
+    'src/content/content-news.js',
+    'src/content/content.js',
+  ];
+
   async function injectAllTabs() {
     try {
       const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] });
@@ -127,7 +154,7 @@
         try {
           await chrome.scripting.executeScript({
             target: { tabId: tab.id, allFrames: true },
-            files: ['src/content/content.js'],
+            files: FULL_CONTENT_SCRIPTS,
           });
         } catch (_) {}
       }
@@ -215,7 +242,7 @@
   let vocabChangedTimer = null;
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' && changes.jpVocab) {
+      if (area === 'local' && changes && Object.keys(changes).some((k) => k === 'jpVocab' || k.indexOf('jpVocab_b') === 0)) {
         clearTimeout(vocabChangedTimer);
         vocabChangedTimer = setTimeout(loadVocab, 200);
       }
@@ -1062,15 +1089,50 @@
   });
 
   // —— 绑定 ——
-  ['enableSelection', 'enableDblclick', 'captionClick', 'hotkeysHint', 'enableLLM', 'compactMode', 'grammarCard', 'synCard', 'idiomCard', 'remindOn', 'autoSpeak'].forEach(function (id) {
-    $(id).addEventListener('change', scheduleSave);
+  ['enableSelection', 'enableDblclick', 'captionClick', 'hotkeysHint', 'enableLLM', 'compactMode', 'grammarCard', 'synCard', 'idiomCard', 'remindOn', 'autoSpeak', 'autoSpeakOnSelect', 'autoPauseVideo', 'vocabRecallGlow'].forEach(function (id) {
+    if ($(id)) $(id).addEventListener('change', scheduleSave);
   });
-  ['provider', 'sentenceEngine', 'ttsVoice', 'ttsRate', 'llmBaseUrl', 'llmModel', 'llmApiKey', 'disabledSites'].forEach(function (id) {
-    $(id).addEventListener('change', scheduleSave);
+  ['provider', 'sentenceEngine', 'hoverModifier', 'ttsEngine', 'ttsVoice', 'ttsRate', 'llmBaseUrl', 'llmModel', 'llmApiKey', 'disabledSites'].forEach(function (id) {
+    if ($(id)) $(id).addEventListener('change', scheduleSave);
   });
   ['dailyNew', 'dailyRevMax', 'remindTime'].forEach(function (id) {
-    $(id).addEventListener('input', scheduleSave);
+    if ($(id)) $(id).addEventListener('input', scheduleSave);
   });
+
+  // —— v1.9.0 四分组标签页切换（基础阅读 / 生词与复习 / 同步与导出 / 高级与诊断）——
+  (function initOptionsTabs() {
+    const bar = $('options-tab-bar');
+    if (!bar) return;
+    const btns = Array.from(bar.querySelectorAll('.opt-tab-btn[data-tab]'));
+    const cards = Array.from(document.querySelectorAll('[data-opt-tab]'));
+    if (!btns.length || !cards.length) return;
+    const VALID = new Set(btns.map((b) => b.getAttribute('data-tab')));
+    function activate(tab) {
+      const target = VALID.has(tab) ? tab : 'basic';
+      btns.forEach((b) => {
+        const on = b.getAttribute('data-tab') === target;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      cards.forEach((c) => {
+        c.classList.toggle('opt-tab-hidden', c.getAttribute('data-opt-tab') !== target);
+      });
+      try { sessionStorage.setItem('jpOptActiveTab', target); } catch (_) {}
+    }
+    btns.forEach((b) => {
+      b.addEventListener('click', () => activate(b.getAttribute('data-tab')));
+    });
+    let initTab = 'basic';
+    try {
+      const hm = String(location.hash || '').match(/tab=([a-z]+)/i);
+      if (hm && VALID.has(hm[1])) initTab = hm[1];
+      else {
+        const saved = sessionStorage.getItem('jpOptActiveTab');
+        if (saved && VALID.has(saved)) initTab = saved;
+      }
+    } catch (_) {}
+    activate(initTab);
+  })();
 
   // —— 朗读嗓音（系统 ja-JP 嗓音列表；voiceschanged 后自动刷新） ——
   function fillVoices() {
@@ -1098,7 +1160,7 @@
       const v = speechSynthesis.getVoices().find((x) => x.name === $('ttsVoice').value);
       if (v) u.voice = v;
       u.lang = (v && v.lang) || 'ja-JP';
-      u.rate = 0.95 * (parseFloat($('ttsRate').value) || 1);
+      u.rate = parseFloat($('ttsRate').value) || 1;
       speechSynthesis.cancel();
       speechSynthesis.speak(u);
     } catch (_) {}
@@ -1107,6 +1169,14 @@
     $('fontSizeVal').textContent = this.value + 'px';
     scheduleSave();
   });
+
+  try {
+    const stamp = $('options-version-stamp');
+    if (stamp && typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getManifest === 'function') {
+      const ver = chrome.runtime.getManifest()?.version;
+      if (ver) stamp.textContent = 'v' + ver;
+    }
+  } catch (_) {}
 
   loadSettings().then(syncAllSitesUi);
   loadVocab();
@@ -4210,7 +4280,7 @@
 
   if (typeof globalThis !== 'undefined') {
     globalThis.__JP_OPTIONS_V180__ = {
-      version: '1.8.0',
+      version: '2.0.0',
       V180_DEFAULTS,
       STORAGE_KEYS,
       normalizeV180Config,

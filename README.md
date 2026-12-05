@@ -10,7 +10,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4.svg)](manifest.json)
 [![离线词典](https://img.shields.io/badge/词典-100%25%20离线-2ea44f.svg)](#离线优先的词典)
-[![Tests](https://img.shields.io/badge/tests-19%20套件-blue.svg)](test/)
+[![Tests](https://img.shields.io/badge/tests-20%20套件-blue.svg)](test/)
+[![Version](https://img.shields.io/badge/version-2.0.0-brightgreen.svg)](CHANGELOG.md)
 [![GitHub stars](https://img.shields.io/github/stars/takajie6223-cloud/japanese-reading-assistant?style=social)](https://github.com/takajie6223-cloud/japanese-reading-assistant)
 
 简体中文 | [English](README.en.md)
@@ -43,6 +44,17 @@
 3. **一个快捷键存入生词本**，带 FSRS 间隔重复、五种练习题型、一键导出 Anki——从视频里收藏的词还附带**真人原声切片**，复习卡里直接回放。
 
 查词完全离线：内置约 3 万条 JMdict 常用词、约 16.5 万条全量词分片懒加载、约 44 万条专有名词（人名/地名/企业/车站）本地命中。无需账号、无追踪，生词本数据不出浏览器。
+
+## v2.0.0 新亮点（100% 免费，零 API Key）
+
+- **变形还原全面重写**：完整九行五段活用、口语缩约形、长音归一（「すげえええ」→「すごい」），并内置约 200 条日本互联网 / X / VTuber 俚语（草、てぇてぇ、推し、エモい、バズる……）。
+- **免费多引擎翻译级联**：Chrome 本机 Translator → Google → Microsoft Edge 神经翻译 → MyMemory 自动接力，整句批量翻译 + 本地缓存，查句更快更稳。
+- **免费神经朗读**：划词自动发音（可调 0.75×/1×/1.25×），东京式高低音调标注修复，罗马音转换更准。
+- **X（Twitter）原生双语阅读**：推文下方一键插入中文译文，适配 Light/Dim/Lights-Out 三种主题；Shift+悬停零点击查词。
+- **YouTube / Twitch 点播双语字幕**：可点击的双语字幕、查词自动暂停/恢复、逐句快捷键（Alt+←/→/R/L/T）、侧栏同步字幕稿；直播字幕防闪烁。
+- **FSRS-4.5 复习升级**：初始稳定性修正、10 分钟短期重学、评分预览、听音复习模式、导出带音调/JLPT/时间戳原址。
+
+完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 部署安装
 
@@ -107,15 +119,17 @@ git clone https://github.com/takajie6223-cloud/japanese-reading-assistant.git
 - **专有名词**：JMnedict 人名/地名/企业/车站读音与类别，纯假名人名（ゆき、さくら）也离线命中。
 - **竖排（縦書き）全链路支持**，并能破除站点的禁止划选限制。
 - **整句工具**：整句翻译、逐词对照、长难句语法剖析。
+- **网络俚语词库**：X / VTuber / 直播圈约 200 条俚语离线命中，口语拉长音自动归一。
+- **X 双语阅读**：推文一键双语对照、Shift+悬停零点击查词，适配 X 三种主题。
 
 ### 视频与直播
-- **YouTube 字幕点词**：点字幕里的词查词，不暂停、不退出全屏。
-- **逐句面板**：点任意句跳转播放、单句重播、整句收藏带时间戳。
-- **直播实时字幕翻译**，支持本机 MLX / SODA 双引擎语音识别。
+- **YouTube / Twitch 双语字幕**：点播双语字幕可点词查义，查词自动暂停、关闭自动恢复；逐句快捷键跳转/重播/AB 循环。
+- **逐句面板**：点任意句跳转播放、单句重播、整句收藏带时间戳，侧栏同步字幕稿。
+- **直播实时字幕翻译**，支持本机 MLX / SODA 双引擎语音识别，字幕防闪烁、可拖拽缩放。
 - **影音舱 A–B 循环**：选区波形智能吸附、双轨卡拉 OK 高亮、选区合成 WAV + Anki TSV 一键打包 ZIP。
 
 ### 真正的学习系统
-- **FSRS 间隔重复**，键盘流复习（空格翻面 / Enter 记得 / 1–4 评分 / Esc 退出），三种卡面方向（日→中 / 中→日 / 原句回忆）。
+- **FSRS-4.5 间隔重复**，键盘流复习（空格翻面 / Enter 记得 / 1–4 评分 / Esc 退出），评分实时预览下次间隔，含 10 分钟短期重学与听音复习模式；三种卡面方向（日→中 / 中→日 / 原句回忆）。
 - **五种练习题型**，含助词/活用主动输出题。
 - **多标签**：生词自定义标签、按标签组卷复习、标签统计。
 - **文章透视**：当前页 JLPT 难度雷达 + 一键批量加词。
@@ -182,7 +196,7 @@ src/
   lib/                   词典核心、形态学、学习引擎、导出、朗读
   epub/  pdf/  media/    内置阅读器与影音舱
   data/                  离线词典数据（JMdict/JMnedict/KANJIDIC2 衍生）
-test/                    19 套测试（node test/*.mjs）
+test/                    20 套测试（node test/*.mjs）
 ```
 
 生词本采用 16 桶分片存储 + 脏桶落盘，存一个词只写几 KB 而不是整本。词典层懒加载并缓存进 IndexedDB，Service Worker 保持轻量。

@@ -1,4 +1,4 @@
-// 日语划词翻译 - YouTube / Twitch 直播字幕全接管与置顶 PiP 小窗模块（v1.8.0）
+// 日语划词翻译 - YouTube / Twitch 直播字幕全接管与置顶 PiP 小窗模块（v2.0.0）
 // 注入顺序：content-video.js → content-live.js → content-news.js → content.js
 // 挂载：globalThis.__JP_LIVE_KIT__（及 CommonJS module.exports 供 Node 单测）
 // 核心能力：
@@ -74,6 +74,23 @@
     if (newer.indexOf(older) === 0) return true;
     const lcp = commonPrefixLength(older, newer);
     return older.length >= 2 && lcp >= Math.ceil(older.length * 0.75);
+  }
+
+  /**
+   * textsSimilarPrefix(a, b)
+   * 直播高速语音下防止 Google Translate RTT 期间新追加 1~3 字导致译文被丢弃：
+   * 精确一致、前后缀包含，或最长公共前缀占比 >= 0.7 即视为同一活跃句。
+   */
+  function textsSimilarPrefix(a, b) {
+    const s1 = cleanLiveLine(a);
+    const s2 = cleanLiveLine(b);
+    if (!s1 || !s2) return false;
+    if (s1 === s2) return true;
+    if (s2.indexOf(s1) === 0 || s1.indexOf(s2) === 0) return true;
+    const minLen = Math.min(s1.length, s2.length);
+    if (minLen < 2) return false;
+    const lcp = commonPrefixLength(s1, s2);
+    return (lcp / minLen) >= 0.7;
   }
 
   /**
@@ -385,6 +402,7 @@
     let timer = null;
     let lastTranslated = '';
     let pendingText = '';
+    let pendingCallback = null;
     let inFlight = false;
     const cache = new Map();
 
@@ -394,6 +412,7 @@
         timer = null;
       }
       pendingText = '';
+      pendingCallback = null;
     }
 
     async function fire(text, onResult) {
@@ -407,6 +426,7 @@
       if (clean === lastTranslated && !inFlight) return '';
       if (inFlight) {
         pendingText = clean;
+        pendingCallback = onResult;
         return '';
       }
       inFlight = true;
@@ -425,10 +445,13 @@
         inFlight = false;
         if (pendingText && pendingText !== lastTranslated) {
           const next = pendingText;
+          const nextCb = pendingCallback || onResult;
           pendingText = '';
-          fire(next, onResult);
+          pendingCallback = null;
+          fire(next, nextCb);
         } else {
           pendingText = '';
+          pendingCallback = null;
         }
       }
     }
@@ -495,42 +518,49 @@
   }
 
   // —— 10. 运行时样式（Shadow DOM / Document PiP 共用，纯文本注入 <style>）——
+  const LIVE_OVERLAY_PREFS_KEY = 'jpLiveOverlayPrefs';
   const LIVE_OVERLAY_CSS = [
     ':host { all: initial; position: absolute; inset: 0; z-index: 60; pointer-events: none; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "PingFang SC", "Noto Sans JP", sans-serif; }',
     '.jp-live-wrap { position: absolute; left: 50%; bottom: 11%; transform: translateX(-50%); max-width: min(86%, 860px); min-width: 220px; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }',
     '.jp-live-wrap.jp-hidden { display: none; }',
-    '.jp-live-bar { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 999px; background: rgba(12, 12, 20, 0.84); border: 1px solid rgba(255, 255, 255, 0.16); color: #cbd5e1; font-size: 11.5px; pointer-events: auto; opacity: 0; transition: opacity 0.16s ease; user-select: none; }',
+    '.jp-live-bar { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 5px; padding: 3px 8px; border-radius: 999px; background: rgba(12, 12, 20, 0.86); border: 1px solid rgba(255, 255, 255, 0.16); color: #cbd5e1; font-size: 11.5px; pointer-events: auto; opacity: 0.35; transition: opacity 0.16s ease; user-select: none; }',
     '.jp-live-wrap:hover .jp-live-bar, .jp-live-wrap.jp-frozen .jp-live-bar { opacity: 1; }',
+    '.jp-live-drag { cursor: grab; padding: 0 3px; color: #94a3b8; font-weight: 700; }',
+    '.jp-live-drag:active { cursor: grabbing; }',
     '.jp-live-freeze-badge { color: #fbbf24; font-weight: 600; display: none; }',
     '.jp-live-wrap.jp-frozen .jp-live-freeze-badge { display: inline; }',
     '.jp-live-src-tag { padding: 1px 6px; border-radius: 999px; background: rgba(99, 102, 241, 0.28); color: #c7d2fe; font-size: 10.5px; font-weight: 600; }',
     '.jp-live-ctrl-btn { all: unset; cursor: pointer; padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); color: #f1f5f9; font-size: 11px; line-height: 1.5; }',
     '.jp-live-ctrl-btn:hover { background: #4f46e5; color: #fff; }',
     '.jp-live-ctrl-btn.jp-on { background: #4f46e5; color: #fff; }',
-    '.jp-live-box { background: rgba(10, 10, 16, 0.78); backdrop-filter: blur(4px); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 6px 14px; text-align: center; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.42); pointer-events: auto; cursor: default; max-width: 100%; }',
+    '.jp-live-ctrl-btn.jp-saved { background: #059669; color: #fff; }',
+    '.jp-live-box { background: rgba(10, 10, 16, var(--jp-live-bg-alpha, 0.78)); backdrop-filter: blur(4px); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 6px 14px; text-align: center; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.42); pointer-events: auto; cursor: default; max-width: 100%; }',
     '.jp-live-wrap.jp-frozen .jp-live-box { border-color: rgba(251, 191, 36, 0.65); }',
-    '.jp-live-prev-line { font-size: 15px; line-height: 1.45; color: rgba(226, 232, 240, 0.78); margin: 0 0 2px; word-break: break-word; }',
-    '.jp-live-active-line { font-size: 19px; line-height: 1.5; color: #ffffff; font-weight: 500; margin: 0; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85); word-break: break-word; }',
+    '.jp-live-prev-line { font-size: calc(var(--jp-live-font, 19px) * 0.79); line-height: 1.45; color: rgba(226, 232, 240, 0.78); margin: 0 0 2px; word-break: break-word; }',
+    '.jp-live-active-line { font-size: var(--jp-live-font, 19px); line-height: 1.5; color: #ffffff; font-weight: 500; margin: 0; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85); word-break: break-word; }',
     '.jp-live-tok { display: inline; pointer-events: auto; cursor: pointer; border-radius: 4px; padding: 0 1px; transition: background 0.1s ease, color 0.1s ease; }',
     '.jp-live-tok:hover { background: rgba(99, 102, 241, 0.45); color: #fef08a; }',
     '.jp-live-tok.jp-live-vocab { color: #fde68a; text-decoration: underline wavy rgba(251, 191, 36, 0.65); text-underline-offset: 3px; }',
     '.jp-live-plain { pointer-events: auto; }',
-    '.jp-live-zh { font-size: 14.5px; line-height: 1.45; color: #93c5fd; margin: 4px 0 0; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); }',
-    '.jp-live-zh:empty { display: none; }',
+    '.jp-live-zh { font-size: calc(var(--jp-live-font, 19px) * 0.76); line-height: 1.45; min-height: 1.45em; color: #93c5fd; margin: 4px 0 0; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); transition: opacity 0.14s ease; }',
+    '.jp-live-zh.jp-pending { opacity: 0.48; }',
+    '.jp-live-zh.jp-zh-off { display: none; }',
   ].join('\n');
 
   const PIP_WINDOW_CSS = [
     '* { box-sizing: border-box; }',
     'html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #0f111a; color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "PingFang SC", sans-serif; overflow: hidden; }',
     '.pip-root { display: flex; flex-direction: column; height: 100%; padding: 8px 12px; gap: 5px; }',
-    '.pip-top { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: #94a3b8; flex: none; }',
+    '.pip-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: #94a3b8; flex: none; }',
+    '.pip-top-actions { display: inline-flex; align-items: center; gap: 4px; }',
     '.pip-freeze { color: #fbbf24; font-weight: 600; }',
     '.pip-main { flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; justify-content: center; gap: 3px; }',
-    '.pip-prev { font-size: 13px; color: #94a3b8; line-height: 1.4; }',
-    '.pip-active { font-size: 16.5px; color: #ffffff; font-weight: 600; line-height: 1.45; }',
+    '.pip-prev { font-size: calc(var(--pip-font, 16.5px) * 0.79); color: #94a3b8; line-height: 1.4; }',
+    '.pip-active { font-size: var(--pip-font, 16.5px); color: #ffffff; font-weight: 600; line-height: 1.45; }',
     '.jp-live-tok { cursor: pointer; border-radius: 4px; padding: 0 1px; }',
     '.jp-live-tok:hover { background: rgba(99, 102, 241, 0.45); color: #fef08a; }',
-    '.pip-zh { font-size: 13px; color: #93c5fd; line-height: 1.4; }',
+    '.pip-zh { font-size: calc(var(--pip-font, 16.5px) * 0.79); min-height: 1.4em; color: #93c5fd; line-height: 1.4; transition: opacity 0.14s ease; }',
+    '.pip-zh.jp-pending { opacity: 0.48; }',
     '.pip-card { flex: none; background: #1e2235; border: 1px solid #334155; border-radius: 8px; padding: 6px 10px; font-size: 12px; display: none; }',
     '.pip-card.is-open { display: block; }',
     '.pip-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 3px; }',
@@ -539,6 +569,7 @@
     '.pip-card-btns { display: inline-flex; gap: 5px; }',
     '.pip-btn { all: unset; cursor: pointer; padding: 2px 7px; border-radius: 5px; background: #334155; color: #f8fafc; font-size: 11px; }',
     '.pip-btn:hover { background: #4f46e5; }',
+    '.pip-btn.jp-saved { background: #059669; }',
     '.pip-card-mean { color: #e2e8f0; line-height: 1.4; }',
   ].join('\n');
 
@@ -645,6 +676,13 @@
   const liveState = {
     active: false,
     bilingualOn: true,
+    fontSizePx: 19,
+    bgOpacity: 0.78,
+    posLeftPct: null,
+    posBottomPct: null,
+    prefsLoaded: false,
+    zhPending: false,
+    platform: 'youtube',
     onWordLookup: null,
     isBubbleOpen: null,
     hostEl: null,
@@ -667,6 +705,7 @@
     mo: null,
     moTarget: null,
     moTimer: null,
+    onFullscreenChange: null,
     nativeHiddenEls: [],
     chatWiredDoc: null,
     msgListenerWired: false,
@@ -677,6 +716,129 @@
     cueSeq: 0,
   };
 
+  function loadLiveOverlayPrefs() {
+    if (liveState.prefsLoaded) return Promise.resolve();
+    liveState.prefsLoaded = true;
+    try {
+      if (global && global.chrome && global.chrome.storage && global.chrome.storage.local &&
+          typeof global.chrome.storage.local.get === 'function') {
+        return Promise.resolve(global.chrome.storage.local.get(LIVE_OVERLAY_PREFS_KEY)).then(function (bag) {
+          const p = bag && bag[LIVE_OVERLAY_PREFS_KEY];
+          if (p && typeof p === 'object') {
+            if (typeof p.bilingualOn === 'boolean') liveState.bilingualOn = p.bilingualOn;
+            if (isFinite(Number(p.fontSizePx))) liveState.fontSizePx = Math.max(14, Math.min(34, Number(p.fontSizePx)));
+            if (isFinite(Number(p.bgOpacity))) liveState.bgOpacity = Math.max(0.25, Math.min(0.95, Number(p.bgOpacity)));
+            if (isFinite(Number(p.posLeftPct))) liveState.posLeftPct = Math.max(10, Math.min(90, Number(p.posLeftPct)));
+            if (isFinite(Number(p.posBottomPct))) liveState.posBottomPct = Math.max(3, Math.min(85, Number(p.posBottomPct)));
+          }
+          applyLiveVisualPrefs();
+        }).catch(function () {});
+      }
+    } catch (_) {}
+    return Promise.resolve();
+  }
+
+  function saveLiveOverlayPrefs() {
+    try {
+      if (global && global.chrome && global.chrome.storage && global.chrome.storage.local &&
+          typeof global.chrome.storage.local.set === 'function') {
+        const bag = {};
+        bag[LIVE_OVERLAY_PREFS_KEY] = {
+          bilingualOn: liveState.bilingualOn,
+          fontSizePx: liveState.fontSizePx,
+          bgOpacity: liveState.bgOpacity,
+          posLeftPct: liveState.posLeftPct,
+          posBottomPct: liveState.posBottomPct,
+        };
+        const p = global.chrome.storage.local.set(bag);
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      }
+    } catch (_) {}
+  }
+
+  function applyLiveVisualPrefs() {
+    if (liveState.wrapEl) {
+      try {
+        liveState.wrapEl.style.setProperty('--jp-live-font', liveState.fontSizePx + 'px');
+        liveState.wrapEl.style.setProperty('--jp-live-bg-alpha', String(liveState.bgOpacity));
+        if (liveState.posLeftPct != null) liveState.wrapEl.style.left = liveState.posLeftPct + '%';
+        if (liveState.posBottomPct != null) liveState.wrapEl.style.bottom = liveState.posBottomPct + '%';
+      } catch (_) {}
+    }
+    if (liveState.bilingualBtnEl && liveState.bilingualBtnEl.classList) {
+      liveState.bilingualBtnEl.classList.toggle('jp-on', liveState.bilingualOn);
+    }
+    if (liveState.zhLineEl && liveState.zhLineEl.classList) {
+      liveState.zhLineEl.classList.toggle('jp-zh-off', !liveState.bilingualOn);
+      liveState.zhLineEl.classList.toggle('jp-pending', !!liveState.zhPending);
+    }
+    if (liveState.pipWin && !liveState.pipWin.closed && liveState.pipWin.document && liveState.pipWin.document.documentElement) {
+      try {
+        const pipFont = Math.max(13, Math.min(26, liveState.fontSizePx - 2));
+        liveState.pipWin.document.documentElement.style.setProperty('--pip-font', pipFont + 'px');
+      } catch (_) {}
+    }
+  }
+
+  async function saveLiveSentenceCard(btnEl) {
+    const text = liveState.activeLineText || liveState.prevLineText || '';
+    if (!text) return { ok: false, error: 'EMPTY_LIVE_SENTENCE' };
+    const zh = liveState.zhText || liveState.throttler.cache.get(text) || '';
+    const href = typeof location !== 'undefined' ? location.href : '';
+    const title = typeof document !== 'undefined' ? document.title : '';
+    const sec = getCurrentVideoTime();
+    const plat = liveState.platform || 'youtube';
+    const tag = plat === 'twitch' ? '#Twitch' : '#YouTube';
+
+    let audioWavBase64 = '';
+    let durationMs = (liveState.lastCueMeta && Number(liveState.lastCueMeta.durationMs)) || 4200;
+    try {
+      const cueMeta = liveState.lastCueMeta;
+      const ring = await sendRuntimeMsg({
+        type: 'LIVE_RING_SLICE_WAV',
+        durationMs: durationMs,
+        sampleStart: cueMeta ? (cueMeta.ringSampleStart != null ? cueMeta.ringSampleStart : cueMeta.sampleStart) : undefined,
+        sampleEnd: cueMeta ? (cueMeta.ringSampleEnd != null ? cueMeta.ringSampleEnd : cueMeta.sampleEnd) : undefined,
+      });
+      if (ring && ring.ok && ring.dataUrl && ring.captureMode !== 'offscreen-synth-fallback') {
+        audioWavBase64 = ring.base64 || String(ring.dataUrl).replace(/^data:audio\/[^;]+;base64,/i, '');
+        durationMs = Number(ring.durationMs) || durationMs;
+      }
+    } catch (_) {}
+
+    const entry = {
+      word: text.slice(0, 60),
+      kana: '',
+      meaning: zh || '直播原句卡片',
+      sentence: text,
+      translation: zh,
+      title: title,
+      sourceTitle: title,
+      url: href,
+      sourceUrl: href,
+      sourceType: plat + '-live',
+      videoTime: sec,
+      t: sec,
+      type: 'sentence',
+      tags: [tag, '直播句卡'],
+    };
+
+    const res = audioWavBase64
+      ? await sendRuntimeMsg({ type: 'ADD_VOCAB_WITH_AUDIO', entry: entry, audioWavBase64: audioWavBase64, durationMs: durationMs })
+      : await sendRuntimeMsg({ type: 'SAVE_WORD', entry: entry });
+
+    if (btnEl) {
+      const orig = btnEl.textContent;
+      btnEl.textContent = (res && res.ok !== false) ? '✓ 已存句' : '存句失败';
+      if (res && res.ok !== false && btnEl.classList) btnEl.classList.add('jp-saved');
+      setTimeout(function () {
+        btnEl.textContent = orig;
+        if (btnEl.classList) btnEl.classList.remove('jp-saved');
+      }, 1500);
+    }
+    return res || { ok: false };
+  }
+
   liveState.throttler = createTranslationThrottler(650, async function (text) {
     if (!liveState.bilingualOn) return '';
     const res = await sendRuntimeMsg({ type: 'TRANSLATE_SENTENCE', text: text });
@@ -686,6 +848,7 @@
   function getPlayerContainer(doc) {
     const d = doc || (typeof document !== 'undefined' ? document : null);
     if (!d || typeof d.querySelector !== 'function') return null;
+    if (d.fullscreenElement && d.fullscreenElement.nodeType === 1) return d.fullscreenElement;
     return (
       d.querySelector('.html5-video-player') ||
       d.querySelector('[data-a-target="video-player"] .video-player__container') ||
@@ -818,10 +981,16 @@
     const wrap = d.createElement('div');
     wrap.className = 'jp-live-wrap jp-hidden';
 
-    // 顶部控制条（状态微标 + 译文开关 + 🗗 置顶小窗）
+    // 顶部控制条（拖拽柄 + 状态微标 + 译文开关 + 字号/透明度 + 一键存句 + 🗗 置顶小窗）
     const bar = d.createElement('div');
     bar.className = 'jp-live-bar';
     attachLiveEventShield(bar);
+
+    const dragHandle = d.createElement('span');
+    dragHandle.className = 'jp-live-drag';
+    dragHandle.textContent = '⋮⋮';
+    dragHandle.title = '拖动直播字幕位置';
+    bar.appendChild(dragHandle);
 
     const srcTag = d.createElement('span');
     srcTag.className = 'jp-live-src-tag';
@@ -840,14 +1009,64 @@
     biBtn.title = '切换直播中文字幕（650ms 防抖节流）';
     biBtn.addEventListener('click', function () {
       liveState.bilingualOn = !liveState.bilingualOn;
-      biBtn.classList.toggle('jp-on', liveState.bilingualOn);
+      applyLiveVisualPrefs();
+      saveLiveOverlayPrefs();
       if (!liveState.bilingualOn && liveState.zhLineEl) {
         liveState.zhLineEl.textContent = '';
       } else if (liveState.bilingualOn && liveState.activeLineText) {
         liveState.throttler.schedule(liveState.activeLineText, true, onTranslationReady);
       }
+      syncPipDom();
     });
     bar.appendChild(biBtn);
+
+    const saveBtn = d.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'jp-live-ctrl-btn';
+    saveBtn.textContent = '★ 存句';
+    saveBtn.title = '一键收藏当前直播句卡（自动回溯 30s 环形原声）';
+    saveBtn.addEventListener('click', function () {
+      saveLiveSentenceCard(saveBtn).catch(function () {});
+    });
+    bar.appendChild(saveBtn);
+
+    const fontDown = d.createElement('button');
+    fontDown.type = 'button';
+    fontDown.className = 'jp-live-ctrl-btn';
+    fontDown.textContent = 'A-';
+    fontDown.title = '缩小字幕';
+    fontDown.addEventListener('click', function () {
+      liveState.fontSizePx = Math.max(14, liveState.fontSizePx - 2);
+      applyLiveVisualPrefs();
+      saveLiveOverlayPrefs();
+    });
+    bar.appendChild(fontDown);
+
+    const fontUp = d.createElement('button');
+    fontUp.type = 'button';
+    fontUp.className = 'jp-live-ctrl-btn';
+    fontUp.textContent = 'A+';
+    fontUp.title = '放大字幕';
+    fontUp.addEventListener('click', function () {
+      liveState.fontSizePx = Math.min(34, liveState.fontSizePx + 2);
+      applyLiveVisualPrefs();
+      saveLiveOverlayPrefs();
+    });
+    bar.appendChild(fontUp);
+
+    const opacityBtn = d.createElement('button');
+    opacityBtn.type = 'button';
+    opacityBtn.className = 'jp-live-ctrl-btn';
+    opacityBtn.textContent = '◐';
+    opacityBtn.title = '切换字幕背景不透明度';
+    opacityBtn.addEventListener('click', function () {
+      const levels = [0.55, 0.78, 0.92];
+      const idx = levels.findIndex(function (v) { return Math.abs(v - liveState.bgOpacity) < 0.08; });
+      liveState.bgOpacity = levels[(idx + 1) % levels.length];
+      applyLiveVisualPrefs();
+      saveLiveOverlayPrefs();
+    });
+    bar.appendChild(opacityBtn);
 
     const pipBtn = d.createElement('button');
     pipBtn.type = 'button';
@@ -859,6 +1078,39 @@
     });
     bar.appendChild(pipBtn);
 
+    // 拖拽移动直播字幕位置并持久化
+    dragHandle.addEventListener('mousedown', function (e) {
+      if (!e || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const pr = player.getBoundingClientRect();
+      if (!pr || !pr.width || !pr.height) return;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const curLeft = liveState.posLeftPct != null ? liveState.posLeftPct : 50;
+      const curBottom = liveState.posBottomPct != null ? liveState.posBottomPct : 11;
+      const onMove = function (ev) {
+        const dx = ((ev.clientX - startX) / pr.width) * 100;
+        const dy = ((startY - ev.clientY) / pr.height) * 100;
+        liveState.posLeftPct = Math.max(10, Math.min(90, Math.round((curLeft + dx) * 10) / 10));
+        liveState.posBottomPct = Math.max(3, Math.min(85, Math.round((curBottom + dy) * 10) / 10));
+        applyLiveVisualPrefs();
+      };
+      const onUp = function () {
+        try {
+          if (typeof window !== 'undefined') {
+            window.removeEventListener('mousemove', onMove, true);
+            window.removeEventListener('mouseup', onUp, true);
+          }
+        } catch (_) {}
+        saveLiveOverlayPrefs();
+      };
+      if (typeof window !== 'undefined') {
+        window.addEventListener('mousemove', onMove, true);
+        window.addEventListener('mouseup', onUp, true);
+      }
+    });
+
     // 字幕主盒（绑定悬停冻结 + 防误暂停冒泡屏障）
     const box = d.createElement('div');
     box.className = 'jp-live-box';
@@ -869,7 +1121,7 @@
     const activeLine = d.createElement('p');
     activeLine.className = 'jp-live-active-line';
     const zhLine = d.createElement('p');
-    zhLine.className = 'jp-live-zh';
+    zhLine.className = 'jp-live-zh' + (liveState.bilingualOn ? '' : ' jp-zh-off');
 
     box.appendChild(prevLine);
     box.appendChild(activeLine);
@@ -892,7 +1144,7 @@
     wrap.addEventListener('mouseenter', onEnter);
     wrap.addEventListener('mouseleave', onLeave);
 
-    // 点击词块查词
+    // 点击词块查词（精准区分点击在 prevLine 还是 activeLine，避免附带错误例句）
     box.addEventListener('click', function (e) {
       const t = e && e.target;
       if (!t || !t.classList || !t.classList.contains('jp-live-tok')) return;
@@ -903,10 +1155,14 @@
         : { left: 200, top: 200, right: 240, bottom: 224, width: 40, height: 24 };
       liveState.freezeQueue.freeze('bubble');
       syncFreezeUi();
+      const fromPrev = !!(liveState.prevLineEl && typeof liveState.prevLineEl.contains === 'function' && liveState.prevLineEl.contains(t));
+      const ctxSent = fromPrev
+        ? (liveState.prevLineText || liveState.activeLineText || word)
+        : (liveState.activeLineText || liveState.prevLineText || word);
       triggerWordLookup({
         word: word,
         lemma: String(t.getAttribute('data-word') || word),
-        sentence: liveState.activeLineText || liveState.prevLineText || word,
+        sentence: ctxSent,
         rect: rect,
         cue: liveState.lastCueMeta,
       });
@@ -927,6 +1183,7 @@
     liveState.prevLineEl = prevLine;
     liveState.activeLineEl = activeLine;
     liveState.zhLineEl = zhLine;
+    applyLiveVisualPrefs();
     return true;
   }
 
@@ -957,6 +1214,7 @@
     p.prevEl.textContent = liveState.prevLineText || '';
     p.prevTokens = renderTokensIncremental(pd, p.activeEl, p.prevTokens || [], liveState.activeTokens);
     p.zhEl.textContent = liveState.bilingualOn ? (liveState.zhText || '') : '';
+    if (p.zhEl.classList) p.zhEl.classList.toggle('jp-pending', !!liveState.zhPending);
   }
 
   function applySnapshotToDom(snap) {
@@ -995,20 +1253,34 @@
       }
     }
 
+    if (snap.zhPending !== undefined) liveState.zhPending = Boolean(snap.zhPending);
     if (snap.zhText !== undefined) {
-      liveState.zhText = snap.zhText;
+      if (snap.zhText || !liveState.zhPending) {
+        liveState.zhText = snap.zhText;
+      }
       if (liveState.zhLineEl) {
-        liveState.zhLineEl.textContent = liveState.bilingualOn ? snap.zhText : '';
+        liveState.zhLineEl.textContent = liveState.bilingualOn ? liveState.zhText : '';
+        if (liveState.zhLineEl.classList) {
+          liveState.zhLineEl.classList.toggle('jp-pending', !!liveState.zhPending);
+          liveState.zhLineEl.classList.toggle('jp-zh-off', !liveState.bilingualOn);
+        }
       }
     }
     syncPipDom();
   }
 
   function onTranslationReady(srcText, zh) {
-    if (srcText !== liveState.activeLineText && srcText !== liveState.prevLineText) return;
+    if (!textsSimilarPrefix(srcText, liveState.activeLineText) &&
+        !textsSimilarPrefix(srcText, liveState.prevLineText)) {
+      return;
+    }
     liveState.zhText = zh;
+    liveState.zhPending = false;
     if (!liveState.freezeQueue.isFrozen()) {
-      if (liveState.zhLineEl) liveState.zhLineEl.textContent = liveState.bilingualOn ? zh : '';
+      if (liveState.zhLineEl) {
+        liveState.zhLineEl.textContent = liveState.bilingualOn ? zh : '';
+        if (liveState.zhLineEl.classList) liveState.zhLineEl.classList.remove('jp-pending');
+      }
       syncPipDom();
     }
   }
@@ -1056,15 +1328,18 @@
       : (diff.finalizedLines.length ? diff.finalizedLines[diff.finalizedLines.length - 1] : liveState.prevLineText);
 
     const hasLineBreak = diff.finalizedLines.length > 0;
-    if (diff.activeText && liveState.bilingualOn) {
+    const cachedZh = diff.activeText ? (liveState.throttler.cache.get(diff.activeText) || '') : '';
+    if (diff.activeText && liveState.bilingualOn && !cachedZh) {
       liveState.throttler.schedule(diff.activeText, hasLineBreak, onTranslationReady);
     }
 
+    // 无缓存译文时保留上一条译文并置 zhPending=true 轻微变淡，彻底消除换行高度跳动与闪烁
     const snap = {
       prevText: prevText || '',
       activeText: diff.activeText || '',
       sourceLabel: sourceLabel || 'LIVE CC',
-      zhText: diff.activeText ? (liveState.throttler.cache.get(diff.activeText) || (hasLineBreak ? '' : liveState.zhText)) : '',
+      zhText: cachedZh || liveState.zhText || '',
+      zhPending: Boolean(diff.activeText && !cachedZh),
     };
 
     if (liveState.freezeQueue.isFrozen()) {
@@ -1101,9 +1376,10 @@
       ? liveState.activeLineText
       : liveState.prevLineText;
 
+    const resolvedZh = String(cue.zh || cue.translation || liveState.throttler.cache.get(chk.text) || '');
     if (liveState.bilingualOn) {
-      if (cue.zh) {
-        liveState.throttler.cache.set(chk.text, String(cue.zh));
+      if (resolvedZh) {
+        liveState.throttler.cache.set(chk.text, resolvedZh);
       } else {
         liveState.throttler.schedule(chk.text, isFinal, onTranslationReady);
       }
@@ -1114,7 +1390,8 @@
       activeText: chk.text,
       tokens: tokens,
       sourceLabel: srcLabel,
-      zhText: String(cue.zh || liveState.throttler.cache.get(chk.text) || ''),
+      zhText: resolvedZh || liveState.zhText || '',
+      zhPending: !resolvedZh,
       cueMeta: {
         id: cue.id || '',
         ringSampleStart: cue.ringSampleStart != null ? cue.ringSampleStart : cue.sampleStart,
@@ -1159,10 +1436,21 @@
     topRow.className = 'pip-top';
     const titleSpan = pd.createElement('span');
     titleSpan.textContent = '🗗 直播置顶字幕（点词即查 · 悬停定格）';
+    const topRight = pd.createElement('div');
+    topRight.className = 'pip-top-actions';
     const freezeSpan = pd.createElement('span');
     freezeSpan.className = 'pip-freeze';
+    const pipSaveSentBtn = pd.createElement('button');
+    pipSaveSentBtn.type = 'button';
+    pipSaveSentBtn.className = 'pip-btn';
+    pipSaveSentBtn.textContent = '★ 存句';
+    pipSaveSentBtn.addEventListener('click', function () {
+      saveLiveSentenceCard(pipSaveSentBtn).catch(function () {});
+    });
+    topRight.appendChild(freezeSpan);
+    topRight.appendChild(pipSaveSentBtn);
     topRow.appendChild(titleSpan);
-    topRow.appendChild(freezeSpan);
+    topRow.appendChild(topRight);
 
     const mainArea = pd.createElement('div');
     mainArea.className = 'pip-main';
@@ -1226,17 +1514,31 @@
 
     saveBtn.addEventListener('click', async function () {
       if (!pipSelected) return;
+      const href = typeof location !== 'undefined' ? location.href : '';
+      const title = typeof document !== 'undefined' ? document.title : '';
+      const sec = getCurrentVideoTime();
+      const plat = liveState.platform || 'youtube';
       const r = await sendRuntimeMsg({
         type: 'SAVE_WORD',
         entry: {
           word: pipSelected.word,
           kana: pipSelected.kana || '',
+          pitch: pipSelected.pitch || '',
+          jlpt: pipSelected.jlpt || '',
           meaning: pipSelected.meaning || '',
           sentence: pipSelected.sentence || '',
+          url: href,
+          sourceUrl: href,
+          title: title,
+          sourceTitle: title,
+          sourceType: plat + '-live',
+          videoTime: sec,
+          t: sec,
+          tags: [plat === 'twitch' ? '#Twitch' : '#YouTube', '置顶小窗'],
           type: 'word',
         },
       });
-      saveBtn.textContent = (r && r.ok) ? '★ 已藏' : '失败';
+      saveBtn.textContent = (r && r.ok !== false) ? '★ 已藏' : '失败';
     });
 
     knownBtn.addEventListener('click', async function () {
@@ -1279,8 +1581,10 @@
       const kana = (look && look.kana) ? String(look.kana) : '';
       const mean = (look && look.meaning) ? String(look.meaning) : '未找到释义';
       const lemma = (look && look.lemma) ? String(look.lemma) : wText;
-      pipSelected = { word: wText, lemma: lemma, kana: kana, meaning: mean, sentence: sent };
-      cardKana.textContent = kana ? ('【' + kana + (look && look.pitch ? ' · ' + look.pitch : '') + '】') : '';
+      const pitch = (look && look.pitch) ? String(look.pitch) : '';
+      const jlpt = (look && look.jlpt) ? String(look.jlpt) : '';
+      pipSelected = { word: wText, lemma: lemma, kana: kana, pitch: pitch, jlpt: jlpt, meaning: mean, sentence: sent };
+      cardKana.textContent = kana ? ('【' + kana + (pitch ? ' · ' + pitch : '') + '】') : '';
       cardMean.textContent = mean;
     });
 
@@ -1288,6 +1592,16 @@
     root.appendChild(mainArea);
     root.appendChild(card);
     if (pd.body) pd.body.appendChild(root);
+
+    const syncPipScale = function () {
+      try {
+        const wPx = Number(pipWin.innerWidth) || 520;
+        const scaled = Math.max(13, Math.min(24, Math.round((wPx / 520) * (liveState.fontSizePx - 2) * 10) / 10));
+        if (pd.documentElement) pd.documentElement.style.setProperty('--pip-font', scaled + 'px');
+      } catch (_) {}
+    };
+    syncPipScale();
+    try { pipWin.addEventListener('resize', syncPipScale); } catch (_) {}
 
     pipWin.addEventListener('pagehide', function () {
       liveState.pipWin = null;
@@ -1353,6 +1667,45 @@
     return out;
   }
 
+  // 精准定位鼠标点击坐标处的日文词（修复 Twitch 弹幕点击总是取出句首第一个词的问题）
+  function extractWordAtClickPoint(el, clientX, clientY, doc) {
+    const d = doc || (typeof document !== 'undefined' ? document : null);
+    let text = '';
+    let offset = -1;
+    try {
+      if (d && isFinite(Number(clientX)) && isFinite(Number(clientY))) {
+        let node = null;
+        if (typeof d.caretPositionFromPoint === 'function') {
+          const cp = d.caretPositionFromPoint(clientX, clientY);
+          if (cp && cp.offsetNode) { node = cp.offsetNode; offset = cp.offset; }
+        } else if (typeof d.caretRangeFromPoint === 'function') {
+          const cr = d.caretRangeFromPoint(clientX, clientY);
+          if (cr && cr.startContainer) { node = cr.startContainer; offset = cr.startOffset; }
+        }
+        if (node && node.nodeType === 3 && (!el || (typeof el.contains === 'function' && el.contains(node)))) {
+          text = String(node.nodeValue || '');
+        }
+      }
+    } catch (_) {}
+    if (!text) text = cleanLiveLine((el && el.textContent) || '');
+    if (!text) return '';
+    const toks = tokenizeLiveText(text);
+    if (offset >= 0 && toks.length) {
+      for (let i = 0; i < toks.length; i++) {
+        const tk = toks[i];
+        if (tk.start <= offset && offset < tk.end && tk.isWord) return tk.surface;
+      }
+      if (offset > 0) {
+        for (let i = 0; i < toks.length; i++) {
+          const tk = toks[i];
+          if (tk.start <= offset - 1 && offset - 1 < tk.end && tk.isWord) return tk.surface;
+        }
+      }
+    }
+    const firstWord = toks.find(function (x) { return x.isWord; });
+    return firstWord ? firstWord.surface : text.slice(0, 18);
+  }
+
   function wireTwitchChatDelegation(doc) {
     const d = doc || (typeof document !== 'undefined' ? document : null);
     if (!d || liveState.chatWiredDoc === d || typeof d.addEventListener !== 'function') return;
@@ -1369,10 +1722,7 @@
       const fullChat = extractTwitchChatText(chatLine);
       if (!fullChat || !looksJapaneseText(fullChat)) return;
 
-      const fragText = cleanLiveLine(t.textContent || '') || fullChat;
-      const toks = tokenizeLiveText(fragText);
-      const firstWord = toks.find(function (x) { return x.isWord; });
-      const picked = firstWord ? firstWord.surface : fragText.slice(0, 18);
+      const picked = extractWordAtClickPoint(t, e.clientX, e.clientY, d) || fullChat.slice(0, 18);
       if (!picked || !looksJapaneseText(picked)) return;
 
       if (typeof e.stopPropagation === 'function') e.stopPropagation();
@@ -1427,14 +1777,27 @@
 
     wireSwLiveMessages();
     liveState.active = true;
+    loadLiveOverlayPrefs();
     ensureOverlayMounted(d);
 
     let platform = opts.platform || '';
     if (!platform && global.__JP_VIDEO_KIT__ && typeof global.__JP_VIDEO_KIT__.detectVideoPlatform === 'function') {
       platform = global.__JP_VIDEO_KIT__.detectVideoPlatform(l ? l.href : '', d);
     }
+    liveState.platform = platform || 'youtube';
     if (platform === 'twitch') {
       wireTwitchChatDelegation(d);
+    }
+
+    if (d && typeof d.addEventListener === 'function' && !liveState.onFullscreenChange) {
+      liveState.onFullscreenChange = function () {
+        if (!liveState.active) return;
+        setTimeout(function () {
+          ensureOverlayMounted(d);
+          applyLiveVisualPrefs();
+        }, 80);
+      };
+      try { d.addEventListener('fullscreenchange', liveState.onFullscreenChange); } catch (_) {}
     }
 
     const player = getPlayerContainer(d);
@@ -1476,6 +1839,10 @@
       clearTimeout(liveState.moTimer);
       liveState.moTimer = null;
     }
+    if (liveState.onFullscreenChange && typeof document !== 'undefined') {
+      try { document.removeEventListener('fullscreenchange', liveState.onFullscreenChange); } catch (_) {}
+      liveState.onFullscreenChange = null;
+    }
     liveState.throttler.cancel();
     liveState.freezeQueue.unfreeze();
     liveState.rollupPrevLines = [];
@@ -1483,6 +1850,7 @@
     liveState.prevLineText = '';
     liveState.activeLineText = '';
     liveState.zhText = '';
+    liveState.zhPending = false;
     restoreNativeCaptionContainers();
     if (liveState.wrapEl && liveState.wrapEl.classList) {
       liveState.wrapEl.classList.add('jp-hidden');
@@ -1515,11 +1883,13 @@
   } catch (_) {}
 
   const LIVE_KIT = {
-    version: '1.8.0',
+    version: '2.0.0',
     FREEZE_BADGE_TEXT: FREEZE_BADGE_TEXT,
     PLAYER_SHIELD_EVENTS: PLAYER_SHIELD_EVENTS.slice(),
     diffRollupCaptionLines: diffRollupCaptionLines,
     diffTokensLcs: diffTokensLcs,
+    textsSimilarPrefix: textsSimilarPrefix,
+    extractWordAtClickPoint: extractWordAtClickPoint,
     tokenizeLiveText: tokenizeLiveText,
     filterHallucinationText: filterHallucinationText,
     extractTwitchChatText: extractTwitchChatText,
@@ -1531,6 +1901,7 @@
     ingestDomCaptionLines: ingestDomCaptionLines,
     ingestExternalCue: ingestExternalCue,
     openDocumentPipWindow: openDocumentPipWindow,
+    saveLiveSentenceCard: saveLiveSentenceCard,
     notifyBubbleState: notifyBubbleState,
     start: start,
     stop: stop,
@@ -1538,6 +1909,10 @@
     getStateSnapshot: function () {
       return {
         active: !!liveState.active,
+        bilingualOn: !!liveState.bilingualOn,
+        zhPending: !!liveState.zhPending,
+        fontSizePx: liveState.fontSizePx,
+        bgOpacity: liveState.bgOpacity,
         frozen: liveState.freezeQueue.isFrozen(),
         queuedCount: liveState.freezeQueue.queuedCount(),
         prevLineText: liveState.prevLineText,

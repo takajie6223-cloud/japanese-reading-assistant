@@ -10,7 +10,8 @@ Select any Japanese text and get readings, pitch accent, grammar and example sen
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4.svg)](manifest.json)
 [![Offline dictionary](https://img.shields.io/badge/dictionary-100%25%20offline-2ea44f.svg)](#offline-first-dictionary)
-[![Tests](https://img.shields.io/badge/tests-19%20suites-blue.svg)](test/)
+[![Tests](https://img.shields.io/badge/tests-20%20suites-blue.svg)](test/)
+[![Version](https://img.shields.io/badge/version-2.0.0-brightgreen.svg)](CHANGELOG.md)
 [![GitHub stars](https://img.shields.io/github/stars/takajie6223-cloud/japanese-reading-assistant?style=social)](https://github.com/takajie6223-cloud/japanese-reading-assistant)
 
 [简体中文](README.md) | English
@@ -43,6 +44,17 @@ This extension closes that loop inside the page:
 3. **One keystroke saves the word** into a personal wordbook with FSRS-style spaced repetition, five practice modes, and one-click Anki export — including **real audio clips** sliced from the video you were watching.
 
 It works fully offline for dictionary lookups: ~30,000 common JMdict entries ship in the box, ~165,000 more load lazily by shard, and ~440,000 proper nouns (people, places, companies, stations) resolve locally. No account, no tracking, your wordbook never leaves your browser.
+
+## What's new in v2.0.0 (100% free, zero API keys)
+
+- **Deinflection rebuilt**: complete godan conjugation tables, casual contractions, spoken-elongation normalization (すげえええ → すごい), plus ~200 Japanese internet / X / VTuber slang entries (草, てぇてぇ, 推し, エモい, バズる…).
+- **Free multi-engine translation cascade**: Chrome on-device Translator → Google → Microsoft Edge neural → MyMemory, with sentence batching and a persistent local cache.
+- **Free neural TTS**: auto-pronunciation on selection (0.75×/1×/1.25×), fixed Tokyo pitch-accent rendering, sharper romaji conversion.
+- **Native X (Twitter) bilingual reading**: one-click Chinese translation under tweets, Light/Dim/Lights-Out theme aware, plus Shift+hover zero-click lookup.
+- **YouTube / Twitch VOD dual subtitles**: clickable bilingual captions, auto-pause on lookup / auto-resume on close, per-line shortcuts (Alt+←/→/R/L/T), side-panel transcript sync; flicker-free live overlay.
+- **FSRS-4.5 study upgrades**: corrected initial stability, 10-minute in-session relearning, live interval previews, audio-first review mode, exports enriched with pitch/JLPT/timestamped source links.
+
+Full details in [CHANGELOG.md](CHANGELOG.md).
 
 ## Deployment & installation
 
@@ -107,15 +119,17 @@ Click **Remove** on `chrome://extensions`. Note that uninstalling also deletes t
 - **Proper nouns**: JMnedict-backed readings and categories for names, places, companies and stations — including pure-kana names (ゆき, さくら).
 - **Vertical text (縦書き) support** and lookups on pages that block text selection.
 - **Sentence tools**: whole-sentence translation, word-by-word breakdown, and a grammar-annotation view for long sentences.
+- **Internet slang lexicon**: ~200 X / VTuber / streaming slang terms resolve offline, with spoken-elongation normalization.
+- **X bilingual reading**: inline translation under tweets and Shift+hover lookup, adapted to all three X themes.
 
 ### Video & live streams
-- **Clickable subtitles** on YouTube: click a word in the captions without pausing or exiting fullscreen.
-- **Sentence panel**: jump to any caption line, replay the current line, save whole sentences with timestamps.
-- **Live caption translation** for streams, with on-device speech recognition options (local MLX / SODA engines).
+- **Clickable dual subtitles** on YouTube & Twitch VODs: look up caption words with auto-pause/resume and per-line shortcuts (jump, replay, A–B loop).
+- **Sentence panel**: jump to any caption line, replay the current line, save whole sentences with timestamps, synced transcript in the side panel.
+- **Live caption translation** for streams, with on-device speech recognition options (local MLX / SODA engines) and a flicker-free, draggable overlay.
 - **A–B loop studio**: mark clip ranges, snap boundaries to voice activity, karaoke-style dual-subtitle highlighting, and export clips as WAV + Anki TSV in one ZIP.
 
 ### A real study system, not just a dictionary
-- **FSRS spaced repetition** with keyboard-first review (Space / Enter / 1–4 / Esc), three card directions (JP→CN, CN→JP, sentence recall).
+- **FSRS-4.5 spaced repetition** with keyboard-first review (Space / Enter / 1–4 / Esc), live next-interval previews, 10-minute relearning and an audio-first mode; three card directions (JP→CN, CN→JP, sentence recall).
 - **Five practice modes**, including active-output drills for particles and verb conjugations.
 - **Tags**: multi-tag vocabulary, tag-filtered review queues, tag statistics.
 - **Article radar**: see the JLPT difficulty profile of the page you are reading and bulk-add its unknown words.
@@ -182,7 +196,7 @@ src/
   lib/                   Dictionary core, morphology, study engine, export, TTS
   epub/  pdf/  media/    Built-in readers and the A–B media studio
   data/                  Offline dictionary data (JMdict/JMnedict/KANJIDIC2 derived)
-test/                    19 test suites (node test/*.mjs)
+test/                    20 test suites (node test/*.mjs)
 ```
 
 Storage uses a 16-bucket sharded vocabulary store with dirty-bucket persistence, so saving a word writes kilobytes instead of the whole wordbook. Dictionary layers load lazily and cache in IndexedDB; the service worker stays light.

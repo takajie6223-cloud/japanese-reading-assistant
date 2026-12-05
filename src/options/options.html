@@ -4,73 +4,161 @@
   <meta charset="UTF-8" />
   <title>日语划词翻译 - 设置与生词本</title>
   <style>
+    :root {
+      --opt-bg: #f7f7fb;
+      --opt-card: #ffffff;
+      --opt-ink: #1c1b22;
+      --opt-sub: #3d3d48;
+      --opt-muted: #7d7d88;
+      --opt-hint: #8f8f9b;
+      --opt-line: #e8e8f0;
+      --opt-row-line: #f0f0f4;
+      --opt-soft: #f1f1f6;
+      --opt-soft-hover: #e6e6ee;
+      --opt-input-bg: #ffffff;
+      --opt-input-line: #d9d9e3;
+      --opt-accent: #4f46e5;
+      --opt-accent-hover: #4338ca;
+      --opt-accent-soft: #eef0ff;
+      --opt-code-bg: #f5f5fa;
+      --opt-danger-bg: #fdecec;
+      --opt-danger-hover: #f9dcdc;
+      --opt-danger-ink: #c92a2a;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --opt-bg: #14141b;
+        --opt-card: #1d1d27;
+        --opt-ink: #e8e8f2;
+        --opt-sub: #c6c6d8;
+        --opt-muted: #9898aa;
+        --opt-hint: #868698;
+        --opt-line: #2d2d3c;
+        --opt-row-line: #272736;
+        --opt-soft: #282836;
+        --opt-soft-hover: #323244;
+        --opt-input-bg: #171720;
+        --opt-input-line: #363649;
+        --opt-accent: #818cf8;
+        --opt-accent-hover: #6366f1;
+        --opt-accent-soft: #26294a;
+        --opt-code-bg: #232332;
+        --opt-danger-bg: #3d1919;
+        --opt-danger-hover: #4f2020;
+        --opt-danger-ink: #ff8787;
+      }
+    }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       padding: 24px;
       font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans', 'Microsoft YaHei', sans-serif;
       font-size: 14px;
-      color: #1c1b22;
-      background: #f7f7fb;
+      color: var(--opt-ink);
+      background: var(--opt-bg);
     }
     .wrap { max-width: 860px; margin: 0 auto; }
+    .opt-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     h1 { font-size: 20px; margin: 0 0 4px; }
-    .subtitle { color: #7d7d88; font-size: 13px; margin: 0 0 20px; }
+    .subtitle { color: var(--opt-muted); font-size: 13px; margin: 0 0 16px; }
+    .opt-save-toast {
+      margin-left: auto;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--opt-accent);
+      background: var(--opt-accent-soft);
+      padding: 3px 10px;
+      border-radius: 999px;
+      opacity: 0;
+      transition: opacity 0.16s ease;
+    }
+    .opt-save-toast.show { opacity: 1; }
+    .opt-tabs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin: 0 0 16px;
+      padding: 5px;
+      background: var(--opt-card);
+      border: 1px solid var(--opt-line);
+      border-radius: 12px;
+      position: sticky;
+      top: 10px;
+      z-index: 40;
+    }
+    .opt-tab-btn {
+      all: unset;
+      cursor: pointer;
+      flex: 1;
+      min-width: 110px;
+      text-align: center;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--opt-muted);
+      transition: background 0.15s, color 0.15s;
+    }
+    .opt-tab-btn:hover { background: var(--opt-soft); color: var(--opt-ink); }
+    .opt-tab-btn.is-active { background: var(--opt-accent); color: #ffffff; }
+    .opt-tab-hidden { display: none !important; }
     .card {
-      background: #fff; border: 1px solid #e8e8f0; border-radius: 14px;
+      background: var(--opt-card); border: 1px solid var(--opt-line); border-radius: 14px;
       padding: 18px 20px; margin-bottom: 16px;
     }
-    .card h2 { font-size: 15px; margin: 0 0 12px; }
+    .card h2 { font-size: 15px; margin: 0 0 12px; color: var(--opt-ink); }
     .row { display: flex; align-items: center; gap: 10px; padding: 7px 0; flex-wrap: wrap; }
-    .row label { min-width: 130px; color: #3d3d48; }
-    .row .sub { color: #9a9aa4; font-size: 12px; }
-    .row input[type="text"], .row input[type="password"], .row input[type="number"], .row select {
-      flex: 1; min-width: 200px; padding: 7px 10px; border: 1px solid #d9d9e3; border-radius: 8px;
-      font-size: 13px; font-family: inherit;
+    .row label { min-width: 130px; color: var(--opt-sub); }
+    .row .sub { color: var(--opt-muted); font-size: 12px; }
+    .row input[type="text"], .row input[type="password"], .row input[type="number"], .row input[type="time"], .row select, .row textarea {
+      flex: 1; min-width: 200px; padding: 7px 10px; border: 1px solid var(--opt-input-line); border-radius: 8px;
+      font-size: 13px; font-family: inherit; background: var(--opt-input-bg); color: var(--opt-ink);
     }
     .row input[type="range"] { flex: 1; }
-    .row input[type="checkbox"] { width: 16px; height: 16px; }
-    .hint { font-size: 12px; color: #9a9aa4; margin: 6px 0 0; line-height: 1.6; }
+    .row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--opt-accent); }
+    .hint { font-size: 12px; color: var(--opt-hint); margin: 6px 0 0; line-height: 1.6; }
+    code { background: var(--opt-code-bg); padding: 1px 5px; border-radius: 4px; }
     button {
       all: unset; cursor: pointer; border-radius: 8px; padding: 7px 14px;
-      font-size: 13px; background: #f1f1f6; color: #1c1b22;
+      font-size: 13px; background: var(--opt-soft); color: var(--opt-ink);
     }
-    button:hover { background: #e6e6ee; }
-    button.primary { background: #4f46e5; color: #fff; }
-    button.primary:hover { background: #4338ca; }
-    button.danger { background: #fdecec; color: #c92a2a; }
-    button.danger:hover { background: #f9dcdc; }
-    .status { font-size: 12.5px; color: #4f46e5; margin-left: 8px; }
-    .status.err { color: #c92a2a; }
+    button:hover { background: var(--opt-soft-hover); }
+    button.primary { background: var(--opt-accent); color: #fff; }
+    button.primary:hover { background: var(--opt-accent-hover); }
+    button.danger { background: var(--opt-danger-bg); color: var(--opt-danger-ink); }
+    button.danger:hover { background: var(--opt-danger-hover); }
+    .status { font-size: 12.5px; color: var(--opt-accent); margin-left: 8px; }
+    .status.err { color: var(--opt-danger-ink); }
 
     .vocab-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
-    .vocab-tools input[type="text"] {
-      flex: 1; min-width: 200px; padding: 7px 10px; border: 1px solid #d9d9e3; border-radius: 8px; font-size: 13px;
+    .vocab-tools input[type="text"], .vocab-tools select {
+      flex: 1; min-width: 200px; padding: 7px 10px; border: 1px solid var(--opt-input-line); border-radius: 8px;
+      font-size: 13px; background: var(--opt-input-bg); color: var(--opt-ink);
     }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #f0f0f4; vertical-align: top; }
-    th { color: #7d7d88; font-weight: 500; font-size: 12px; white-space: nowrap; }
-    td .w { font-weight: 600; }
-    td .r { color: #9a9aa4; font-size: 12px; }
-    td .m { color: #3d3d48; }
-    td .s { color: #9a9aa4; font-size: 12px; }
-    td a { color: #4f46e5; text-decoration: none; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--opt-row-line); vertical-align: top; }
+    th { color: var(--opt-muted); font-weight: 500; font-size: 12px; white-space: nowrap; }
+    td .w { font-weight: 600; color: var(--opt-ink); }
+    td .r { color: var(--opt-muted); font-size: 12px; }
+    td .m { color: var(--opt-sub); }
+    td .s { color: var(--opt-muted); font-size: 12px; }
+    td a { color: var(--opt-accent); text-decoration: none; }
     td a:hover { text-decoration: underline; }
-    .tag { display: inline-block; background: #eef0ff; color: #4f46e5; border-radius: 4px; font-size: 11px; padding: 1px 6px; margin-left: 6px; }
-    .del { cursor: pointer; color: #c92a2a; background: none; font-size: 12px; padding: 2px 6px; }
-    .empty-tip { color: #b6b6c2; padding: 16px 0; text-align: center; }
+    .tag { display: inline-block; background: var(--opt-accent-soft); color: var(--opt-accent); border-radius: 4px; font-size: 11px; padding: 1px 6px; margin-left: 6px; }
+    .del { cursor: pointer; color: var(--opt-danger-ink); background: none; font-size: 12px; padding: 2px 6px; }
+    .empty-tip { color: var(--opt-muted); padding: 16px 0; text-align: center; }
     .pager { display: flex; gap: 8px; justify-content: center; padding: 12px 0 0; }
     /* 1.6.5 Round15：同步审计日志与媒体资产列表样式 */
-    .sync-log-item { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid #f0f0f4; font-size: 12px; }
-    .sync-log-item .lg-time { color: #9a9aa4; white-space: nowrap; font-size: 11px; }
+    .sync-log-item { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--opt-row-line); font-size: 12px; }
+    .sync-log-item .lg-time { color: var(--opt-muted); white-space: nowrap; font-size: 11px; }
     .sync-log-item .lg-badge { flex: none; font-size: 11px; border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
     .lg-badge.ok { background: #e8f7ef; color: #1f8a4d; }
     .lg-badge.err { background: #fdecec; color: #c92a2a; }
     .lg-badge.fm { background: #fff7e6; color: #b8860b; }
-    .sync-log-item .lg-detail { color: #3d3d48; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .audio-clip-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid #f0f0f4; }
+    .sync-log-item .lg-detail { color: var(--opt-sub); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .audio-clip-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--opt-row-line); }
     .audio-clip-row .ac-word { font-weight: 600; min-width: 92px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .audio-clip-row .ac-meta { flex: 1; color: #7d7d88; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .audio-clip-row .ac-meta { flex: 1; color: var(--opt-muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .audio-clip-row button { font-size: 12px; padding: 4px 10px; flex: none; }
     .sync-badge { font-size: 11px; border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
     /* v1.7.6 Round26（Track C）：同步遥测诊断面板 + 冲突解决抽屉样式（亮/暗双主题） */
@@ -141,35 +229,35 @@
     }
     #merge-inspection-drawer {
       position: fixed; top: 0; right: 0; height: 100vh; width: min(480px, 92vw);
-      background: #ffffff; border-left: 1px solid #e0e0ea; box-shadow: -12px 0 32px rgba(20, 20, 40, 0.14);
-      z-index: 1000; display: flex; flex-direction: column;
+      background: var(--opt-card); border-left: 1px solid var(--opt-line); box-shadow: -12px 0 32px rgba(20, 20, 40, 0.2);
+      z-index: 1000; display: flex; flex-direction: column; color: var(--opt-ink);
     }
     .merge-drawer-head {
       display: flex; align-items: center; gap: 8px; padding: 14px 16px;
-      border-bottom: 1px solid #ececf2; flex: none;
+      border-bottom: 1px solid var(--opt-line); flex: none;
     }
     .merge-drawer-head h3 { margin: 0; font-size: 15px; }
     .merge-drawer-close {
-      margin-left: auto; border: none; background: #f1f1f6; color: #55555f;
+      margin-left: auto; border: none; background: var(--opt-soft); color: var(--opt-sub);
       border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 12px;
     }
-    .merge-drawer-close:hover { background: #e4e4ec; }
+    .merge-drawer-close:hover { background: var(--opt-soft-hover); }
     .merge-diff-list { flex: 1; overflow: auto; padding: 10px 16px; }
-    .merge-diff-item { border: 1px solid #ececf2; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+    .merge-diff-item { border: 1px solid var(--opt-line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
     .merge-diff-item .md-word { font-weight: 600; font-size: 14px; }
-    .merge-diff-item .md-reading { color: #7d7d88; font-size: 12px; margin-left: 6px; }
+    .merge-diff-item .md-reading { color: var(--opt-muted); font-size: 12px; margin-left: 6px; }
     .merge-diff-item .md-fields { margin: 6px 0; display: flex; gap: 6px; flex-wrap: wrap; }
     .merge-diff-item .md-field-badge {
       font-size: 11px; background: #fff7e6; color: #b8860b; border-radius: 999px; padding: 1px 8px;
     }
-    .merge-diff-item .md-line { font-size: 12px; color: #3d3d48; line-height: 1.6; overflow-wrap: anywhere; }
-    .merge-diff-item .md-line .md-k { color: #9a9aa4; flex: none; }
-    .merge-diff-item .md-line.tags .md-tags span { display: inline-block; background: #eef4ff; color: #3a6ea8; border-radius: 4px; padding: 0 6px; margin-right: 4px; font-size: 11px; }
+    .merge-diff-item .md-line { font-size: 12px; color: var(--opt-sub); line-height: 1.6; overflow-wrap: anywhere; }
+    .merge-diff-item .md-line .md-k { color: var(--opt-muted); flex: none; }
+    .merge-diff-item .md-line.tags .md-tags span { display: inline-block; background: var(--opt-accent-soft); color: var(--opt-accent); border-radius: 4px; padding: 0 6px; margin-right: 4px; font-size: 11px; }
     .merge-diff-item .md-line.tags .md-tags .md-tag-added { background: #e8f7ef; color: #1f8a4d; }
-    .merge-drawer-foot { flex: none; padding: 12px 16px; border-top: 1px solid #ececf2; display: flex; gap: 8px; align-items: center; }
+    .merge-drawer-foot { flex: none; padding: 12px 16px; border-top: 1px solid var(--opt-line); display: flex; gap: 8px; align-items: center; }
     .merge-drawer-status { font-size: 12px; color: #1f8a4d; }
-    .merge-drawer-status.err { color: #c92a2a; }
-    .merge-drawer-empty { color: #b6b6c2; font-size: 12px; padding: 18px 0; text-align: center; }
+    .merge-drawer-status.err { color: var(--opt-danger-ink); }
+    .merge-drawer-empty { color: var(--opt-muted); font-size: 12px; padding: 18px 0; text-align: center; }
     /* 1.6.6 Round16（分工A）：WebDAV 配置校验琥珀色引导横幅（亮/暗主题适配） */
     .sync-config-banner {
       display: flex; align-items: center; gap: 8px;
@@ -182,10 +270,10 @@
       .sync-config-banner { background: #3a2f14; color: #f0c674; border-color: #5a4a1e; }
       .sync-config-banner.err { background: #3d1919; color: #ff8787; border-color: #5c2525; }
     }
-    details summary { cursor: pointer; color: #4f46e5; font-size: 13px; }
+    details summary { cursor: pointer; color: var(--opt-accent); font-size: 13px; }
     details pre {
-      background: #f5f5fa; border-radius: 8px; padding: 12px; font-size: 12px;
-      line-height: 1.7; overflow: auto; color: #3d3d48;
+      background: var(--opt-code-bg); border-radius: 8px; padding: 12px; font-size: 12px;
+      line-height: 1.7; overflow: auto; color: var(--opt-sub);
     }
     /* v1.7.8 Round28（Track C）：FSRS 重拟合守卫徽章 + 渲染性能预算指示器样式
        （亮/暗双主题沿用面板既有硬编码 + @media 暗色覆写写法；类内 display 覆盖
@@ -210,10 +298,20 @@
 <body>
   <div class="wrap">
     <!-- 历史演进注记保留：Round 28 · 收官打磨—FSRS 重拟合与性能预算 -->
-    <h1>日语划词翻译 <span class="tag" id="options-version-stamp" title="插件主版本（Round 30 · 双引擎直播实时字幕与新闻深度精读）">v1.8.0</span></h1>
-    <p class="subtitle">设置、生效范围与生词本管理（与「新闻取词生词本」数据完全独立）</p>
+    <div class="opt-head">
+      <h1>日语划词翻译 <span class="tag" id="options-version-stamp" title="插件主版本（v2.0.0 · X/新闻/视频/词书全免费精读升级）">v2.0.0</span></h1>
+      <span id="opt-save-toast" class="opt-save-toast" role="status">设置已保存 ✓</span>
+    </div>
+    <p class="subtitle">100% 免费零配置日语阅读与记忆助手 · 设置、生效范围与生词本管理</p>
 
-    <div class="card">
+    <nav class="opt-tabs" id="options-tab-bar" role="tablist" aria-label="设置分类">
+      <button type="button" class="opt-tab-btn is-active" data-tab="basic" role="tab" aria-selected="true">📖 基础阅读</button>
+      <button type="button" class="opt-tab-btn" data-tab="vocab" role="tab" aria-selected="false">🧠 生词与复习</button>
+      <button type="button" class="opt-tab-btn" data-tab="sync" role="tab" aria-selected="false">☁️ 同步与导出</button>
+      <button type="button" class="opt-tab-btn" data-tab="advanced" role="tab" aria-selected="false">⚙️ 高级与诊断</button>
+    </nav>
+
+    <div class="card" data-opt-tab="vocab">
       <h2>每日学习目标（侧栏「今日学习」）</h2>
       <div class="row">
         <label for="dailyNew">每天新词</label>
@@ -228,7 +326,7 @@
       <p class="hint">今日队列 = 到期复习（优先）＋ 新词均匀穿插；新词首曝评分后进入 FSRS 调度。</p>
     </div>
 
-    <div class="card">
+    <div class="card" data-opt-tab="vocab">
       <h2>学习提醒（P3）</h2>
       <div class="row">
         <label for="remindOn">每日提醒</label>
@@ -242,7 +340,7 @@
       </div>
     </div>
 
-    <div class="card">
+    <div class="card" data-opt-tab="vocab">
       <h2>复习行为（P3）</h2>
       <div class="row">
         <label for="autoSpeak">新卡自动发音</label>
@@ -251,8 +349,16 @@
       </div>
     </div>
 
-    <div class="card">
-      <h2>触发方式</h2>
+    <div class="card" data-opt-tab="basic">
+      <h2>触发方式与朗读</h2>
+      <div class="row">
+        <label for="hoverModifier">悬停查词快捷键</label>
+        <select id="hoverModifier">
+          <option value="shift">按住 Shift 悬停即查（推荐，免点击防 X 误跳）</option>
+          <option value="alt">按住 Alt 悬停即查</option>
+          <option value="none">关闭悬停查词</option>
+        </select>
+      </div>
       <div class="row">
         <label for="enableSelection">划词翻译</label>
         <input type="checkbox" id="enableSelection" />
@@ -266,7 +372,22 @@
       <div class="row">
         <label for="captionClick">字幕点词</label>
         <input type="checkbox" id="captionClick" />
-        <span class="sub">单击 YouTube 字幕取词，不暂停视频</span>
+        <span class="sub">单击 YouTube / Twitch / B 站字幕取词</span>
+      </div>
+      <div class="row">
+        <label for="autoSpeakOnSelect">选中单词自动发音</label>
+        <input type="checkbox" id="autoSpeakOnSelect" />
+        <span class="sub">划词 / 双击 / 悬停 / 字幕点词查出单词后自动朗读一遍（整句跳过，可随时在弹窗一键静音）</span>
+      </div>
+      <div class="row">
+        <label for="autoPauseVideo">视频查词自动暂停</label>
+        <input type="checkbox" id="autoPauseVideo" />
+        <span class="sub">看 YouTube/Twitch 时悬停或点词自动暂停，关闭气泡自动续播</span>
+      </div>
+      <div class="row">
+        <label for="vocabRecallGlow">生词复现微标</label>
+        <input type="checkbox" id="vocabRecallGlow" />
+        <span class="sub">在日文文章与 X 时间线中微妙标出未掌握生词，悬停可快速回顾与自评</span>
       </div>
       <div class="row">
         <label for="fontSize">气泡字号</label>
@@ -299,7 +420,16 @@
       </div>
 
       <div class="row">
-        <label for="ttsVoice">朗读嗓音</label>
+        <label for="ttsEngine">免费语音引擎</label>
+        <select id="ttsEngine">
+          <option value="auto">自动（免费高清在线语音优先，离线回退系统语音）</option>
+          <option value="google">免费在线语音（Google TTS + 缓存）</option>
+          <option value="voicevox">本机 VOICEVOX / AivisSpeech（127.0.0.1）</option>
+          <option value="webspeech">仅浏览器系统语音</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="ttsVoice">系统朗读嗓音</label>
         <select id="ttsVoice"><option value="">自动（推荐）</option></select>
         <button id="test-voice">试听</button>
       </div>
@@ -317,8 +447,8 @@
       <p class="hint">仅列出系统已装日语嗓音；更多可到 系统设置 → 辅助功能 → 朗读内容 → 系统声音 下载（Kyoko 增强版最自然），装好后刷新本页即可选用。</p>
     </div>
 
-    <div class="card">
-      <h2>翻译源</h2>
+    <div class="card" data-opt-tab="advanced">
+      <h2>翻译源与可选本机 LLM</h2>
       <div class="row">
         <label for="provider">首选来源</label>
         <select id="provider">
@@ -359,7 +489,7 @@
     </div>
 
     <!-- v1.8.0 Round 30：智能注音与声调（Smart Furigana & Pitch）设置面板 -->
-    <section class="card" id="smart-furigana-settings-card">
+    <section class="card" id="smart-furigana-settings-card" data-opt-tab="basic">
       <h2>📖 智能注音与声调（Smart Furigana &amp; Pitch）</h2>
       <div class="row">
         <label for="jpFuriLevel">注音分级阈值</label>
@@ -380,7 +510,7 @@
     </section>
 
     <!-- v1.8.0 Round 30：直播双引擎语音转写（本机 MLX :8090 + 浏览器本地 SODA）设置面板 -->
-    <section class="card" id="live-asr-settings-card">
+    <section class="card" id="live-asr-settings-card" data-opt-tab="basic">
       <h2>🎙️ 直播双引擎语音转写（MLX :8090 + 本地 SODA）</h2>
       <div class="row">
         <label for="jpAsrEngine">首选识别引擎</label>
@@ -403,7 +533,7 @@
     </section>
 
     <!-- v1.8.0 Round 30：Anki 沉浸制卡 2.0（Sentence Mining 2.0）设置面板 -->
-    <section class="card" id="anki-mining-settings-card">
+    <section class="card" id="anki-mining-settings-card" data-opt-tab="sync">
       <h2>🃏 Anki 沉浸制卡 2.0（Sentence Mining 2.0）</h2>
       <div class="row">
         <label for="jpAnkiDeck">目标牌组名</label>
@@ -427,7 +557,7 @@
       </div>
     </section>
 
-    <div class="card">
+    <div class="card" data-opt-tab="basic">
       <h2>生效范围</h2>
       <div class="row">
         <label for="allSites">在所有网站启用</label>
@@ -449,7 +579,7 @@
       <p class="hint">停用站点精确到域名（含子域），优先级最高；也可在工具栏弹窗里快速开关当前站点。内置站点清单与完整说明见插件目录下 README.md。</p>
     </div>
 
-    <div class="card">
+    <div class="card" data-opt-tab="vocab">
       <h2>生词本</h2>
       <div class="vocab-tools">
         <input type="text" id="vocab-search" placeholder="搜索词 / 释义 / 例句…" />
@@ -478,7 +608,7 @@
       </div>
     </div>
 
-    <div class="card">
+    <div class="card" data-opt-tab="sync">
       <h2>☁️ 跨端增量同步（WebDAV / 增量快照）</h2>
       <div class="row">
         <label for="syncUrl">WebDAV URL</label>
@@ -589,7 +719,7 @@
     </div>
 
     <!-- 1.6.8 Round18（分工A）：用户自定义语法词块管理面板（CRUD / JSON·CSV 批量导入导出） -->
-    <div class="card" id="custom-grammar-panel">
+    <div class="card" id="custom-grammar-panel" data-opt-tab="advanced">
       <h2>🧩 自定义语法词块</h2>
       <p class="hint" style="margin: 0 0 10px;">自定义句型与系统内置 71 条高频句型一并参与划词气泡的复合句型整块识别（最长匹配优先，内置表优先），可按考级或专业领域扩充。</p>
       <div class="row">
@@ -636,7 +766,7 @@
     </div>
 
     <!-- 1.6.9 Round19（分工A）：分片批量查词基准诊断面板（BATCH_LOOKUP_WORDS 端点健康检查） -->
-    <div class="card" id="batch-lookup-diag-panel">
+    <div class="card" id="batch-lookup-diag-panel" data-opt-tab="advanced">
       <h2>⚡ 分片批量查词诊断</h2>
       <p class="hint" style="margin: 0 0 10px;">向后台发送一组固定测试词（覆盖假名/汉字/片假名与重复词），验证 BATCH_LOOKUP_WORDS 端点的分片合并读取、命中统计与耗时——侧栏文章透视极速直连依赖此端点，异常时自动回落逐词查词。</p>
       <div class="row">
@@ -670,7 +800,7 @@
     <!-- v1.7.3 Round23（Track A）：错题本全局管理与数据治理面板（jpPracticeMistakeLog 检索 / 排序 /
          单条移除 / 批量清理 / 全量导出；纯函数内核 buildMistakeGovernanceSummary 与
          filterMistakeGovernanceEntries 来自 src/lib/dict-core.js，与侧栏错题二刷共享同一数据源） -->
-    <section class="card" id="mistake-gov-section">
+    <section class="card" id="mistake-gov-section" data-opt-tab="vocab">
       <h2>📕 错题本全局管理与数据治理</h2>
       <p class="hint" style="margin: 0 0 10px;">跨卡包收拢全部错题（jpPracticeMistakeLog）：按关键词与最低错误频次检索、按错误频次 / 最近出错 / 词条排序，支持单条消解移除、批量清理低频错题与全量 JSON / TSV 导出，与侧栏错题二刷实时同源。</p>
       <div class="vocab-tools">
@@ -688,7 +818,7 @@
     </section>
 
     <!-- v1.7.4 Round24（Track A）：FSRS 全局统合排程与遗忘风险看板 -->
-    <section class="card" id="fsrs-scheduler-section">
+    <section class="card" id="fsrs-scheduler-section" data-opt-tab="vocab">
       <h2>🧠 FSRS 全局统合排程与遗忘风险看板</h2>
       <p class="hint" style="margin: 0 0 10px;">打通 16 桶生词本（jpVocab_b0~bf）与错题本（jpPracticeMistakeLog）数据孤岛：按 FSRS-4.5 瞬时可提取性 R = (1 + (19/81)·elapsedDays/S)^-0.5 统合评估全库记忆状态，展示平均稳定性 / 难度 / 可提取性、到期与高危（R&lt;0.9）计数与 JLPT 遗忘风险分布，并输出优先级降序的统合复习队列。</p>
       <div class="vocab-tools">
@@ -708,7 +838,7 @@
          30 天记忆留存曲线 #fsrs-retention-curve-svg（标注 R=90% 最佳复习日）。
          样本 < 20 条时安全降级 default-fallback（默认调度不受影响）；结果持久化
          jpFsrsPersonalizationFit 供侧栏留存胶囊 / Popup 健康微标跨端消费。 -->
-    <section class="card" id="fsrs-personalization-panel">
+    <section class="card" id="fsrs-personalization-panel" data-opt-tab="vocab">
       <h2>🧠 FSRS 个性化排程看板</h2>
       <p class="hint" style="margin: 0 0 10px;">基于本地积累的复习日志（词条复习态 + 错题记录确定性推导，非逐次原始日志）离线拟合个性化 FSRS 初始参数：初始稳定度 S₀(1~4)、初始难度偏移与全局留存校准因子。纯算术零随机、L2 先验锚定默认权重防过拟合；样本不足 20 条自动回退默认调度（不影响既有排程）。拟合结果同步至侧栏留存胶囊与 Popup 健康微标。</p>
       <div class="vocab-tools">
@@ -746,7 +876,7 @@
          展示同步健康状态 / 队列积压数 / 退避倒计时 / 最近 10 条同步事件遥测日志，
          「立即重试」#sync-manual-retry-btn 直发 TRIGGER_SYNC_RETRY；端点缺席（Track A
          未合流）时降级为离线兜底态不爆雷。冲突解决抽屉见下方 #sync-conflict-section。 -->
-    <section class="card" id="sync-telemetry-panel">
+    <section class="card" id="sync-telemetry-panel" data-opt-tab="advanced">
       <h2>🛰️ 多端同步遥测诊断</h2>
       <p class="hint" style="margin: 0 0 10px;">实时读取 WebDAV 增量同步状态机（GET_SYNC_TELEMETRY）：同步健康胶囊、队列积压深度、指数退避倒计时与最近 10 条同步事件日志（成功/失败/原因码）。弱网重试由后台状态机自动编排，此面板提供可观测性与人工兜底入口。</p>
       <div class="vocab-tools">
@@ -764,7 +894,7 @@
          逐条并排对比本地与远端词条/FSRS 状态，支持一键「保留本地」「采纳远端」或
          「智能合并（保留双方/最新 FSRS）」；点击词条行弹出 #sync-conflict-modal 逐字段
          对比抽屉，按 buildSyncConflictViewModel 推荐策略预选，闭环落盘。 -->
-    <section class="card" id="sync-conflict-section">
+    <section class="card" id="sync-conflict-section" data-opt-tab="sync">
       <h2>⚖️ 同步冲突解决抽屉</h2>
       <p class="hint" style="margin: 0 0 10px;">多端并发改写同一词条且无法自动调和时，冲突项进入待决队列（GET_SYNC_STATUS.conflictPending）。此处逐条展示本地/远端差异摘要与推荐合并策略（buildSyncConflictViewModel），点击展开逐字段对比抽屉并一键裁决。</p>
       <div class="vocab-tools">
@@ -793,7 +923,7 @@
     </section>
 
     <!-- 1.6.5 Round15：媒体资产管理中心（音频枚举 / 试听 / 单项删除 / 孤儿 GC） -->
-    <div class="card" id="audio-asset-manager-card">
+    <div class="card" id="audio-asset-manager-card" data-opt-tab="sync">
       <h2>🎙️ 媒体资产管理中心</h2>
       <p class="hint" id="audio-asset-summary" style="margin: 0 0 10px;">音频资产统计读取中…</p>
       <div class="vocab-tools">
@@ -804,7 +934,7 @@
       <div id="audio-clip-empty" class="empty-tip" style="display: none">暂无已录制的原声切片（在视频页面或「🎧 影音学习舱」点「🎙️ 原声收藏」后可在此管理）</div>
     </div>
 
-    <div class="card">
+    <div class="card" data-opt-tab="advanced">
       <h2>数据与隔离说明</h2>
       <p class="sub" id="dict-version" style="margin:0 0 10px">词典数据版本：读取中…</p>
       <details>

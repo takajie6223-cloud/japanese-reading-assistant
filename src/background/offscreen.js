@@ -187,9 +187,96 @@
     return generateFallbackWavDataUrl(durationMs, sampleRate);
   }
 
-  // —— 契约2：OFFSCREEN_RECORD_AUDIO / OFFSCREEN_RING_SLICE_WAV 统一入口（Service Worker → Offscreen Document）——
+  // —— v1.9.0：CSP 安全 Offscreen TTS 音频播放通道（OFFSCREEN_PLAY_AUDIO / OFFSCREEN_STOP_AUDIO）——
+  // 在扩展 Offscreen 上下文中播放 MP3/WAV DataURL 切片序列，完全绕过 YouTube/Twitch/X 页面 CSP
+  // （media-src/connect-src）与 iframe 限制，支持 0.5x~2.0x 语速（含 0.75x 慢速精听）与即时打断。
+  let activeTtsAudio = null;
+  let activeTtsGen = 0;
+
+  function stopOffscreenAudio() {
+    activeTtsGen++;
+    if (activeTtsAudio) {
+      try {
+        activeTtsAudio.onended = null;
+        activeTtsAudio.onerror = null;
+        activeTtsAudio.pause();
+        activeTtsAudio.src = '';
+      } catch (_) {}
+      activeTtsAudio = null;
+    }
+    return { ok: true };
+  }
+
+  function playOffscreenAudioClips(params) {
+    const p = params && typeof params === 'object' ? params : {};
+    const rawClips = Array.isArray(p.clips) ? p.clips : (typeof p.dataUrl === 'string' && p.dataUrl ? [p.dataUrl] : []);
+    const clips = rawClips.filter(function (c) { return typeof c === 'string' && c.indexOf('data:audio/') === 0; });
+    if (!clips.length) return Promise.resolve({ ok: false, error: 'NO_AUDIO_CLIPS' });
+    const rateRaw = Number(p.rate);
+    const rate = Number.isFinite(rateRaw) && rateRaw >= 0.5 && rateRaw <= 2.5 ? rateRaw : 1.0;
+    const AudioCtor = global.Audio || (typeof Audio === 'function' ? Audio : null);
+    if (!AudioCtor) return Promise.resolve({ ok: false, error: 'AUDIO_UNAVAILABLE' });
+
+    stopOffscreenAudio();
+    const gen = activeTtsGen;
+
+    return new Promise(function (resolve) {
+      let settled = false;
+      const done = function (res) {
+        if (settled) return;
+        settled = true;
+        resolve(res);
+      };
+      let idx = 0;
+      function playNext() {
+        if (gen !== activeTtsGen) { done({ ok: true, interrupted: true }); return; }
+        if (idx >= clips.length) { activeTtsAudio = null; done({ ok: true }); return; }
+        const src = clips[idx++];
+        try {
+          const audio = new AudioCtor(src);
+          audio.playbackRate = rate;
+          audio.preservesPitch = true;
+          activeTtsAudio = audio;
+          audio.onended = function () {
+            if (gen !== activeTtsGen) return;
+            playNext();
+          };
+          audio.onerror = function () {
+            if (gen !== activeTtsGen) return;
+            activeTtsAudio = null;
+            done({ ok: false, error: 'AUDIO_PLAY_ERROR' });
+          };
+          const pr = audio.play();
+          if (pr && typeof pr.then === 'function') {
+            pr.then(function () {
+              // 首片成功起播即返回 ok:true，不阻塞调用方等待整段朗读完毕；后续分片后台无缝衔接
+              if (idx === 1) done({ ok: true, clipsCount: clips.length, rate: rate });
+            }).catch(function (e) {
+              if (gen !== activeTtsGen) return;
+              activeTtsAudio = null;
+              done({ ok: false, error: String((e && e.message) || e || 'PLAY_REJECTED') });
+            });
+          } else if (idx === 1) {
+            done({ ok: true, clipsCount: clips.length, rate: rate });
+          }
+        } catch (e) {
+          activeTtsAudio = null;
+          done({ ok: false, error: String((e && e.message) || e) });
+        }
+      }
+      playNext();
+    });
+  }
+
+  // —— 契约2：OFFSCREEN_RECORD_AUDIO / OFFSCREEN_RING_SLICE_WAV / OFFSCREEN_PLAY_AUDIO / OFFSCREEN_STOP_AUDIO ——
   async function handleOffscreenMessage(msg) {
     const m = msg && typeof msg === 'object' && !Array.isArray(msg) ? msg : {};
+    if (m.type === 'OFFSCREEN_PLAY_AUDIO') {
+      return await playOffscreenAudioClips(m);
+    }
+    if (m.type === 'OFFSCREEN_STOP_AUDIO') {
+      return stopOffscreenAudio();
+    }
     if (m.type === 'OFFSCREEN_RING_SLICE_WAV') {
       const asr = global && global.__JP_OFFSCREEN_ASR__;
       if (asr && typeof asr.sliceActiveRingWav === 'function') {
@@ -212,6 +299,8 @@
     encodeMonoPcm16Wav: encodeMonoPcm16Wav,
     generateFallbackWavDataUrl: generateFallbackWavDataUrl,
     recordTabStreamToWavDataUrl: recordTabStreamToWavDataUrl,
+    playOffscreenAudioClips: playOffscreenAudioClips,
+    stopOffscreenAudio: stopOffscreenAudio,
     handleOffscreenMessage: handleOffscreenMessage,
     toWavDataUrl: toWavDataUrl,
   };
@@ -224,10 +313,15 @@
   }
 
   // 注册 Offscreen 侧消息监听（仅浏览器扩展环境生效；vm 沙箱无 chrome 时静默跳过）
+  const OFFSCREEN_HANDLED_TYPES = {
+    OFFSCREEN_RECORD_AUDIO: true,
+    OFFSCREEN_PLAY_AUDIO: true,
+    OFFSCREEN_STOP_AUDIO: true,
+  };
   try {
     if (typeof chrome !== 'undefined' && chrome && chrome.runtime && chrome.runtime.onMessage) {
       chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
-        if (!msg || msg.type !== 'OFFSCREEN_RECORD_AUDIO') return false;
+        if (!msg || !OFFSCREEN_HANDLED_TYPES[msg.type]) return false;
         handleOffscreenMessage(msg)
           .then(function (res) { try { sendResponse(res); } catch (_) {} })
           .catch(function (e) {

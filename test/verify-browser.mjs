@@ -567,7 +567,7 @@ try {
     const perms = Array.isArray(mf.permissions) ? mf.permissions : [];
     // v1.7.3：Track A 将版本升至 1.7.3（Round 23）——断言本轮冻结版本号
     check('manifest.json v1.8.0（Round30 升版容忍链 1.7.5~1.8.0） + offscreen/tabCapture 权限（分工A）',
-      (mf.version === '1.7.5' || mf.version === '1.7.6' || mf.version === '1.7.7' || mf.version === '1.7.8' || mf.version === '1.8.0') && perms.includes('offscreen') && perms.includes('tabCapture'));
+      (mf.version === '1.7.5' || mf.version === '1.7.6' || mf.version === '1.7.7' || mf.version === '1.7.8' || mf.version === '2.0.0') && perms.includes('offscreen') && perms.includes('tabCapture'));
     check('src/background/offscreen.{html,js} 物理文件存在（分工A Offscreen 宿主）',
       existsSync(join(EXT_DIR, 'src/background/offscreen.html')) &&
       existsSync(join(EXT_DIR, 'src/background/offscreen.js')));
@@ -1864,7 +1864,7 @@ try {
                manifestV: chrome.runtime.getManifest().version };
     })()`);
     check('chrome.runtime.getManifest().version 真机 = 1.8.0（Round30 升版容忍链 1.7.5~1.8.0）',
-      batchEp && (batchEp.manifestV === '1.7.5' || batchEp.manifestV === '1.7.6' || batchEp.manifestV === '1.7.7' || batchEp.manifestV === '1.7.8' || batchEp.manifestV === '1.8.0'));
+      batchEp && (batchEp.manifestV === '1.7.5' || batchEp.manifestV === '1.7.6' || batchEp.manifestV === '1.7.7' || batchEp.manifestV === '1.7.8' || batchEp.manifestV === '2.0.0'));
     // v1.7.1 契约勘误口径（方案 §2.1）：touchedBuckets 统一 'jpVocab_b<N>' 契约格式；
     // summary 固定 8 字段（ok/requestedCount/acceptedCount/addedCount/updatedCount/
     // touchedBuckets/elapsedMs/timestamp）；requestedCount 恒等于原始入数组长度
@@ -2619,7 +2619,7 @@ try {
       lines: swPerf22.swPhysicalLines,
     } : null));
     check('GET_SW_PERF_METRICS 真机端点（Track A 合流检测）：ok + version 1.8.0 + 8 键遥测（样本 0..50 / 均值与 P95 ≥ 0 / 命中率 0..1 / 行数 ≤7000）（未合流放行）',
-      swPerf22 === null || (swPerf22.ok === true && (swPerf22.version === '1.7.5' || swPerf22.version === '1.7.6' || swPerf22.version === '1.7.7' || swPerf22.version === '1.7.8' || swPerf22.version === '1.8.0') &&
+      swPerf22 === null || (swPerf22.ok === true && (swPerf22.version === '1.7.5' || swPerf22.version === '1.7.6' || swPerf22.version === '1.7.7' || swPerf22.version === '1.7.8' || swPerf22.version === '2.0.0') &&
       Number.isInteger(swPerf22.shardSampleCount) && swPerf22.shardSampleCount >= 0 && swPerf22.shardSampleCount <= 50 &&
       swPerf22.avgShardLoadMs >= 0 && swPerf22.p95BatchSaveMs >= 0 &&
       swPerf22.cacheHitRate >= 0 && swPerf22.cacheHitRate <= 1 &&
@@ -2631,7 +2631,7 @@ try {
       } catch (e) { return null; }
     })()`);
     check('GET_SW_PERF_METRICS reset:true 清窗后响应契约保持（8 键 + ok + version 1.8.0，未合流放行）',
-      swPerfReset22 === null || (swPerfReset22.ok === true && (swPerfReset22.version === '1.7.5' || swPerfReset22.version === '1.7.6' || swPerfReset22.version === '1.7.7' || swPerfReset22.version === '1.7.8' || swPerfReset22.version === '1.8.0') &&
+      swPerfReset22 === null || (swPerfReset22.ok === true && (swPerfReset22.version === '1.7.5' || swPerfReset22.version === '1.7.6' || swPerfReset22.version === '1.7.7' || swPerfReset22.version === '1.7.8' || swPerfReset22.version === '2.0.0') &&
       swPerfReset22.shardSampleCount >= 0 && swPerfReset22.timestamp > 0));
 
     // 21-3 Track B 合流检测：findActiveKaraokeSyllableIndex 二分定位与双轨副字幕（未合流阶段放行）
@@ -3488,7 +3488,7 @@ try {
         jlptOk: ['N1', 'N2', 'N3', 'N4', 'N5', 'other'].every(function (k) { return Object.keys(jlpt).indexOf(k) >= 0; }) };
     })()`);
     check('GET_FSRS_SCHEDULER_METRICS 端点真机直测（Track A 合流检测）：ok:true + version 1.8.0 + 冻结 10 键 + jlptRiskBreakdown 六键（无响应放行）',
-      fsrsEp24 === null || (fsrsEp24.ok === true && (fsrsEp24.version === '1.7.5' || fsrsEp24.version === '1.7.6' || fsrsEp24.version === '1.7.7' || fsrsEp24.version === '1.7.8' || fsrsEp24.version === '1.8.0') &&
+      fsrsEp24 === null || (fsrsEp24.ok === true && (fsrsEp24.version === '1.7.5' || fsrsEp24.version === '1.7.6' || fsrsEp24.version === '1.7.7' || fsrsEp24.version === '1.7.8' || fsrsEp24.version === '2.0.0') &&
       fsrsEp24.keysOk === true && fsrsEp24.jlptOk === true));
     opt24Cdp.close();
 
@@ -4025,7 +4025,7 @@ try {
       opt26 && opt26.merged === true && opt26.panel === 'SECTION' && opt26.summary !== '' &&
       opt26.log !== '' && opt26.health !== '' && opt26.backoff !== '' && opt26.refresh === 'BUTTON' &&
       opt26.retry === 'BUTTON' && opt26.status !== '' &&
-      ['v1.7.6', 'v1.7.7', 'v1.7.8', 'v1.8.0'].includes(opt26.stampText));
+      ['v1.7.6', 'v1.7.7', 'v1.7.8', 'v2.0.0'].includes(opt26.stampText));
     check('Options 遥测控制器挂载：__JP_OPTIONS_SYNC_TELEMETRY__ 出口 + study.js 模块预载 __JP_STUDY_UTILS__（真机）',
       opt26 && opt26.G === 'object' && opt26.studyMounted === true);
     const telEp26 = await opt26Cdp.evaluate(`(async function () {
@@ -4035,7 +4035,7 @@ try {
       return { ok: res.ok === true, keys: Object.keys(res).length, ver: String(res.version || '') };
     })()`);
     check('GET_SYNC_TELEMETRY 端点真机直测（Track A 合流检测）：ok:true + version 1.8.0（容忍链 1.7.6~1.8.0） + 结构化响应（无响应放行）',
-      telEp26 === null || (telEp26.ok === true && (telEp26.ver === '1.7.6' || telEp26.ver === '1.7.7' || telEp26.ver === '1.7.8' || telEp26.ver === '1.8.0' || telEp26.ver === '') && telEp26.keys >= 2));
+      telEp26 === null || (telEp26.ok === true && (telEp26.ver === '1.7.6' || telEp26.ver === '1.7.7' || telEp26.ver === '1.7.8' || telEp26.ver === '2.0.0' || telEp26.ver === '') && telEp26.keys >= 2));
     const retryBtn26 = await opt26Cdp.evaluate(`(async function () {
       var el = document.getElementById('sync-manual-retry-btn');
       if (!el) return null;
@@ -4130,7 +4130,7 @@ try {
     check('侧栏 #sp-sync-alert-banner 真机挂载 + __JP_SIDEPANEL_SYNC_ALERT__ 出口（归一/状态/刷新三函数 + version 1.7.6）+ 版本戳 v1.7.6~v1.8.0',
       sp26 && sp26.bannerPresent === true && sp26.stateFn === 'function' && sp26.normFn === 'function' &&
       sp26.refreshFn === 'function' && sp26.version === '1.7.6' &&
-      ['v1.7.6', 'v1.7.7', 'v1.7.8', 'v1.8.0'].includes(sp26.stamp));
+      ['v1.7.6', 'v1.7.7', 'v1.7.8', 'v2.0.0'].includes(sp26.stamp));
     check('侧栏提醒条两态语义真机渲染：queued 琥珀（离线待同步 6 条）→ conflict 红（冲突 2 条 + 前往冲突面板按钮显形）',
       sp26 && sp26.bannerShown === true && String(sp26.textShown).indexOf('6 条') >= 0 &&
       sp26.bannerConflict === true && sp26.jumpVisible === true);
@@ -4164,7 +4164,7 @@ try {
     })()`);
     check('Popup #popup-sync-alert 提醒条真机挂载：端点缺席默认隐藏（不误报）+ 版本戳 v1.7.6~v1.8.0 + popup.js GET_SYNC_STATUS 消费源码落盘',
       pp26 && pp26.alertPresent === true && pp26.alertHidden === true && pp26.textPresent === true &&
-      ['v1.7.6', 'v1.7.7', 'v1.7.8', 'v1.8.0'].includes(pp26.stamp) && pp26.jsEndpoint === true && pp26.jsFn === true);
+      ['v1.7.6', 'v1.7.7', 'v1.7.8', 'v2.0.0'].includes(pp26.stamp) && pp26.jsEndpoint === true && pp26.jsFn === true);
     pp26Cdp.close();
 
     // 25-6 Track A 合流检测：manifest version 1.7.6 + SW 物理行数 ≤6600 + 同步四端点源码落盘
@@ -4468,7 +4468,7 @@ try {
       opt27 && opt27.mountVersion === '1.7.7' && opt27.mountFns === true && opt27.minSample === 20 &&
       opt27.storageKey === 'jpFsrsPersonalizationFit' && opt27.bucketKeys === 16);
     check('Options 版本戳 v1.8.0/v1.7.8：#options-version-stamp',
-      opt27 && ['v1.7.7', 'v1.7.8', 'v1.8.0'].includes(opt27.stampText));
+      opt27 && ['v1.7.7', 'v1.7.8', 'v2.0.0'].includes(opt27.stampText));
     const opt27Fit = await opt27Cdp.evaluate(buildSafeEvalExpression(async function () {
       var G = window.__JP_OPTIONS_FSRS_PERSONALIZATION__;
       if (!G) return null;
@@ -4539,7 +4539,7 @@ try {
       String(sp27.stateLabel).indexOf('留存') >= 0 && String(sp27.stateLabel).indexOf('最佳复习窗') >= 0 &&
       String(sp27.stateLabel).indexOf('今日待复习') >= 0);
     check('侧栏版本戳 v1.8.0/v1.7.8：#sp-version-stamp',
-      sp27 && ['v1.7.7', 'v1.7.8', 'v1.8.0'].includes(sp27.stampText));
+      sp27 && ['v1.7.7', 'v1.7.8', 'v2.0.0'].includes(sp27.stampText));
     sp27Cdp.close();
 
     const { cdp: pp27Cdp } = await openPage(`chrome-extension://${extId}/src/popup/popup.html`);
@@ -4569,7 +4569,7 @@ try {
     check('Popup 健康微标状态真机直测：到期词计数 + show 态判定（复习态词条在场 → 今日待复习）',
       pp27 && pp27.stateShow === true && pp27.stateDue === 1);
     check('Popup 版本戳 v1.8.0/v1.7.8：#popup-version-stamp',
-      pp27 && ['v1.7.7', 'v1.7.8', 'v1.8.0'].includes(pp27.stampText));
+      pp27 && ['v1.7.7', 'v1.7.8', 'v2.0.0'].includes(pp27.stampText));
     pp27Cdp.close();
 
     const prSrc27 = readFileSync(join(EXT_DIR, 'src/sidepanel/practice.js'), 'utf8');
@@ -5037,7 +5037,7 @@ try {
     check('Options 重拟合守卫徽章状态真机直测（安全链）：漂移 0.12/0.18 + delta-logs-threshold → show + 徽章文案形态',
       opt28 && opt28.__safeEvalError === undefined && opt28.badgeState.indexOf('0.12') >= 0 &&
       opt28.badgeState.indexOf('"refitRecommended":true') >= 0);
-    check('Options 版本戳 v1.8.0（Round30 升版）：#options-version-stamp', opt28 && ['v1.7.8', 'v1.8.0'].includes(opt28.stampText));
+    check('Options 版本戳 v1.8.0（Round30 升版）：#options-version-stamp', opt28 && ['v1.7.8', 'v2.0.0'].includes(opt28.stampText));
     opt28Cdp.close();
 
     // 27-5 四端联动真机挂载（sidepanel 合并胶囊 / popup 同步点 / practice 弱拍标记 + 四端 v1.7.8 版本戳）
@@ -5058,7 +5058,7 @@ try {
     check('Sidepanel R28 真机挂载：#sp-fsrs-sync-reconcile-pill 在场 + __JP_SIDEPANEL_FSRS_RECONCILE__ version 1.7.8 + 合并状态 warn 态（并发复习）文案',
       sp28 && sp28.__safeEvalError === undefined && sp28.pill === 'MOUNTED' && sp28.version === '1.7.8' &&
       sp28.stateTone === 'warn' && sp28.stateLabel.indexOf('log-replay-merged') >= 0);
-    check('Sidepanel 版本戳 v1.8.0（Round30 升版）：#sp-version-stamp', sp28 && ['v1.7.8', 'v1.8.0'].includes(sp28.stampText));
+    check('Sidepanel 版本戳 v1.8.0（Round30 升版）：#sp-version-stamp', sp28 && ['v1.7.8', 'v2.0.0'].includes(sp28.stampText));
     sp28Cdp.close();
 
     const { cdp: pp28Cdp } = await openPage(`chrome-extension://${extId}/src/popup/popup.html`);
@@ -5078,7 +5078,7 @@ try {
     check('Popup R28 真机挂载：#popup-auto-sync-dot 在场 + __JP_POPUP_AUTO_SYNC_DOT__ version 1.7.8 + ok 态（启用 + IDLE_SYNCED）',
       pp28 && pp28.__safeEvalError === undefined && pp28.dot === 'MOUNTED' && pp28.version === '1.7.8' &&
       pp28.stateTone === 'ok' && pp28.stateShow === true);
-    check('Popup 版本戳 v1.8.0（Round30 升版）：#popup-version-stamp', pp28 && ['v1.7.8', 'v1.8.0'].includes(pp28.stampText));
+    check('Popup 版本戳 v1.8.0（Round30 升版）：#popup-version-stamp', pp28 && ['v1.7.8', 'v2.0.0'].includes(pp28.stampText));
     pp28Cdp.close();
 
     // practice 弱拍标记（practice.js 模块挂载经 sidepanel.html practice 视图装载；未装载环境以源码落盘守卫放行）
@@ -5202,7 +5202,7 @@ try {
     await sleep(120);
     check('第 18 靶区静态结构与四套件挂载：#round30-v180-live-news-asr-target + NEWS_KIT/LIVE_KIT v1.8.0',
       kit30 && kit30.__safeEvalError === undefined && kit30.hasSec === true &&
-      kit30.nkVer === '1.8.0' && kit30.lkVer === '1.8.0' && kit30.vkOk === true && kit30.dbgOk === true);
+      kit30.nkVer === '2.0.0' && kit30.lkVer === '2.0.0' && kit30.vkOk === true && kit30.dbgOk === true);
     check('NEWS_KIT 日媒规则真机直测：NHK Easy 命中规则 + <aside> 噪音过滤 + 跳过原生 <ruby> 段落',
       kit30 && kit30.nhkRuleId !== '' && kit30.noiseAside === true &&
       kit30.extractedIsArray === true && kit30.extractedHasPlain === true && kit30.extractedSkipsRuby === true);
@@ -5398,8 +5398,8 @@ try {
       };
     }), 10000);
     check('侧栏 __JP_LIVE_TRANSCRIPT__ v1.8.0 真机挂载：MAX_DOM_CUES=250 + #sp-version-stamp=v1.8.0 + DOM 容器在场',
-      sp30 && sp30.__safeEvalError === undefined && sp30.ltVer === '1.8.0' &&
-      sp30.maxDom === 250 && sp30.stampText === 'v1.8.0' && sp30.hasPanel === true);
+      sp30 && sp30.__safeEvalError === undefined && sp30.ltVer === '2.0.0' &&
+      sp30.maxDom === 250 && sp30.stampText === 'v2.0.0' && sp30.hasPanel === true);
     check('侧栏 live-transcript.js ingestLiveCue 真机入流：定稿台词写入状态队列',
       sp30 && sp30.ingOk === true && sp30.cuesLen >= 1);
     check('侧栏 live-transcript 真机零异常', sp30Cdp.exceptions.length === 0);
@@ -5421,7 +5421,7 @@ try {
       };
     }), 8000);
     check('Options v1.8.0 真机挂载：#options-version-stamp=v1.8.0 + 注音门槛/声调/ASR引擎/Anki制卡 6 控件全部就位',
-      opt30 && opt30.__safeEvalError === undefined && opt30.stamp === 'v1.8.0' &&
+      opt30 && opt30.__safeEvalError === undefined && opt30.stamp === 'v2.0.0' &&
       opt30.hasFuriLevel === true && opt30.hasFuriPitch === true &&
       opt30.hasAsrEngine === true && opt30.hasAsrUrl === true &&
       opt30.hasAnkiDeck === true && opt30.hasAnkiModel === true);
@@ -5440,7 +5440,7 @@ try {
       };
     }), 8000);
     check('Popup v1.8.0 真机挂载：#popup-version-stamp=v1.8.0 + 实时台词本就位 + 已移除右下角隐藏开关',
-      pp30 && pp30.__safeEvalError === undefined && pp30.stamp === 'v1.8.0' && pp30.hasLiveBtn === true && pp30.hasDockBtn === false);
+      pp30 && pp30.__safeEvalError === undefined && pp30.stamp === 'v2.0.0' && pp30.hasLiveBtn === true && pp30.hasDockBtn === false);
     check('Popup v1.8.0 真机零异常', pp30Cdp.exceptions.length === 0);
     pp30Cdp.close();
 

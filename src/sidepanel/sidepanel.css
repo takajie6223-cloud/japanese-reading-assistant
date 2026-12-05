@@ -1616,3 +1616,231 @@ body:not(.v-home) .tagbar { display: none; } /* 仅首页视图显示（与 tool
   .lt-tok--vocab { background: #443715; color: #ffd43b; border-bottom-color: #fcc419; }
   .lt-tok--hard { background: #422024; color: #ffa8a8; border-bottom-color: #ff6b6b; }
 }
+
+/* ===== v2.0 极简三标签主导航 + 工具中心 + 队列胶囊 + 2 秒速刷复习卡 ===== */
+.sp-nav-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 6px 12px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+body:not(.v-home) .sp-nav-tabs,
+body:not(.v-home) .sp-tools-hub {
+  display: none;
+}
+.sp-nav-tab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--sub);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.sp-nav-tab:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+.sp-nav-tab.active {
+  background: var(--accent-soft);
+  border-color: #c7cbff;
+  color: var(--accent);
+}
+
+/* 首页三标签显隐策略：study=今日队列+词本；vocab=全屏词本(隐藏Hero)；tools=工具中心 */
+body.v-home[data-sp-tab="vocab"] .hero { display: none; }
+body.v-home[data-sp-tab="tools"] .hero,
+body.v-home[data-sp-tab="tools"] .toolbar,
+body.v-home[data-sp-tab="tools"] .tagbar,
+body.v-home[data-sp-tab="tools"] #list { display: none; }
+.sp-tools-hub { display: none; padding: 12px; }
+body.v-home[data-sp-tab="tools"] .sp-tools-hub { display: block; }
+
+.sp-tools-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+.sp-tool-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color .15s ease, transform .12s ease, background .15s ease;
+}
+.sp-tool-card:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: translateY(-1px);
+}
+.sp-tool-ic {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--soft);
+  display: grid;
+  place-items: center;
+  font-size: 17px;
+  flex: none;
+}
+.sp-tool-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.sp-tool-info b { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+.sp-tool-info small { font-size: 11.5px; color: var(--muted); }
+
+/* 今日学习 Hero 队列快捷模式胶囊 */
+.hero-qmodes {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.hero-qpill {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--sub);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.hero-qpill.active {
+  background: var(--accent-soft);
+  border-color: #c7cbff;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* 导出菜单：仅导出当前筛选勾选行 */
+.menu-scope {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  font-size: 11.5px;
+  color: var(--sub);
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  user-select: none;
+}
+.menu-scope input { margin: 0; accent-color: var(--accent); }
+
+/* 复习卡：听音回忆正面提示 / 高亮原句 / 渐进披露抽屉 / 评分间隔预览 */
+.rv-audio-prompt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.rv-audio-prompt small {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.review-sentence-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 6px 0;
+}
+.review-sentence-row .review-sentence { flex: 1; margin: 0; }
+.rv-sent-speak { width: 26px; height: 26px; font-size: 13px; flex: none; }
+.rv-word-hl {
+  background: #fff3bf;
+  color: #7c4a00;
+  padding: 0 3px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+.rv-more-details {
+  margin-top: 10px;
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+}
+.rv-more-summary {
+  list-style: none;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--sub);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px;
+  border-radius: 6px;
+  user-select: none;
+}
+.rv-more-summary::-webkit-details-marker { display: none; }
+.rv-more-summary:hover { background: var(--soft); color: var(--ink); }
+.rv-more-summary::before { content: '▸ '; font-size: 11px; margin-right: 4px; }
+.rv-more-details[open] .rv-more-summary::before { content: '▾ '; }
+.rv-more-body { margin-top: 8px; }
+
+.grade-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 4px;
+  line-height: 1.2;
+}
+.grade-btn .g-main { font-size: 12px; font-weight: 600; }
+.grade-btn .g-iv { font-size: 10.5px; opacity: 0.85; font-weight: 500; }
+.grade-btn kbd,
+.review-kbd-bar kbd,
+.rv-more-summary kbd,
+.rv-audio-prompt kbd {
+  display: inline-block;
+  padding: 0 4px;
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+  opacity: 0.72;
+  vertical-align: 0.5px;
+}
+.review-kbd-bar {
+  margin: 6px 0 0;
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+}
+.review-kbd-bar.hidden { display: none; }
+
+@media (prefers-color-scheme: dark) {
+  .sp-nav-tab.active,
+  .hero-qpill.active {
+    background: rgba(124, 134, 214, 0.18);
+    border-color: rgba(124, 134, 214, 0.45);
+    color: #a5aefc;
+  }
+  .sp-tool-card:hover {
+    background: rgba(124, 134, 214, 0.14);
+    border-color: #7c86d6;
+  }
+  .rv-word-hl {
+    background: rgba(250, 196, 25, 0.24);
+    color: #ffe066;
+  }
+}

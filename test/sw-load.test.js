@@ -139,10 +139,16 @@ async function runSandbox(opts) {
   const common = await sw.loadLocalDict();
   assert(common instanceof Map && common.size > 70000, `loadLocalDict → Map(${common.size} 键 ≥70000)`);
   assert(!!common.get('お菓子'), 'common 命中 お菓子');
-  const ext = await sw.loadExtDict();
-  assert(ext instanceof Map && ext.size > 300000, `loadExtDict 整包模式 → Map(${ext.size} 键 ≥300000)`);
-  const ss = ext.get('ＳＳ');
-  assert(ss && Array.isArray(ss.s) && ss.s.length === 9, `ＳＳ 义项 9 条（修正义项已生效）`);
+  const hasMonolithicFull = fs.existsSync(path.join(DATA, 'jmdict-full.json'))
+    || fs.existsSync(path.join(BUILD, 'jmdict-full.json'));
+  if (hasMonolithicFull) {
+    const ext = await sw.loadExtDict();
+    assert(ext instanceof Map && ext.size > 300000, `loadExtDict 整包模式 → Map(${ext.size} 键 ≥300000)`);
+    const ss = ext.get('ＳＳ');
+    assert(ss && Array.isArray(ss.s) && ss.s.length === 9, `ＳＳ 义项 9 条（修正义项已生效）`);
+  } else {
+    console.log('  ⊘ 跳过整包 jmdict-full.json 检查（开源仓库仅随包分发 full-shards 分片；第 3 节覆盖真实分片校验）');
+  }
   await sw.loadPitchDict();
   assert(sw.pitchFor('動詞', 'どうし', '', '') === '平板', "pitchFor(動詞) = 平板");
   await sw.loadKanjiDict();
@@ -183,12 +189,12 @@ async function runSandbox(opts) {
     });
     setTimeout(() => { if (!done) resolve(null); }, 3000);
   });
-  assert(perfRep && perfRep.ok === true && perfRep.version === '1.8.0'
+  assert(perfRep && perfRep.ok === true && perfRep.version === '2.0.0'
     && typeof perfRep.shardSampleCount === 'number' && typeof perfRep.avgShardLoadMs === 'number'
     && typeof perfRep.p95BatchSaveMs === 'number' && typeof perfRep.cacheHitRate === 'number'
     && typeof perfRep.swPhysicalLines === 'number' && perfRep.swPhysicalLines <= 6550
     && typeof perfRep.timestamp === 'number',
-    'GET_SW_PERF_METRICS 端点返回合法 8 键遥测响应（version=1.8.0，行数 ≤6550）');
+    'GET_SW_PERF_METRICS 端点返回合法 8 键遥测响应（version=2.0.0，行数 ≤6550）');
   const swLines = fs.readFileSync(path.join(ROOT, 'src/background/service-worker.js'), 'utf-8').split('\n').length - 1;
   assert(swLines > 0 && swLines <= 6545, `service-worker.js 物理行数 ${swLines}（模块化瘦身后 ≤6,545）`);
   assert(swLines <= 6550, 'service-worker.js 行数 Round30 目标红线 ≤6,545（硬红线 6,600 由 dict-core 双重把关）');
@@ -196,9 +202,9 @@ async function runSandbox(opts) {
   console.log('== 5. Round26 v1.7.6 版本与契约一致性（Track A：manifest ↔ dict-core ↔ SW 端点三方可对齐）==');
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf-8'));
   const DC23 = sw2.__JP_DICT_CORE__;
-  assert(manifest.version === '1.8.0' && perfRep && perfRep.version === '1.8.0'
-    && DC23 && DC23.DICT_CORE_VERSION === '1.8.0' && DC23.SW_PERF_SNAPSHOT_VERSION === '1.8.0',
-    'manifest.json ↔ GET_SW_PERF_METRICS 响应 ↔ dict-core 版本常量三方对齐 1.8.0（N2 契约核验）');
+  assert(manifest.version === '2.0.0' && perfRep && perfRep.version === '2.0.0'
+    && DC23 && DC23.DICT_CORE_VERSION === '2.0.0' && DC23.SW_PERF_SNAPSHOT_VERSION === '2.0.0',
+    'manifest.json ↔ GET_SW_PERF_METRICS 响应 ↔ dict-core 版本常量三方对齐 2.0.0（N2 契约核验）');
   assert(typeof DC23.buildMistakeGovernanceSummary === 'function'
     && typeof DC23.filterMistakeGovernanceEntries === 'function'
     && typeof DC23.validatePreDeliveryGate === 'function',
@@ -215,12 +221,12 @@ async function runSandbox(opts) {
     });
     setTimeout(() => { if (!done) resolve(null); }, 3000);
   });
-  assert(!!fsrsRep && fsrsRep.ok === true && fsrsRep.version === '1.8.0'
+  assert(!!fsrsRep && fsrsRep.ok === true && fsrsRep.version === '2.0.0'
     && typeof fsrsRep.totalTracked === 'number' && typeof fsrsRep.dueCount === 'number'
     && typeof fsrsRep.highRiskCount === 'number' && typeof fsrsRep.avgStability === 'number'
     && typeof fsrsRep.avgDifficulty === 'number' && typeof fsrsRep.avgRetrievability === 'number'
     && !!fsrsRep.jlptRiskBreakdown && typeof fsrsRep.timestamp === 'number',
-    'GET_FSRS_SCHEDULER_METRICS 薄代理端点返回冻结 10 键响应（ok + version=1.8.0，空库全 0 合法）');
+    'GET_FSRS_SCHEDULER_METRICS 薄代理端点返回冻结 10 键响应（ok + version=2.0.0，空库全 0 合法）');
   assert(!!fsrsRep && !!fsrsRep.jlptRiskBreakdown
     && ['N1', 'N2', 'N3', 'N4', 'N5', 'other'].every((k) => typeof fsrsRep.jlptRiskBreakdown[k] === 'number')
     && Object.keys(fsrsRep.jlptRiskBreakdown).length === 6,
@@ -235,13 +241,13 @@ async function runSandbox(opts) {
     'formatBytesMb 1024 进制 MiB 口径向量（1.00 MiB / 0.00 MiB 兜底 / 46.72 MiB）');
   assert(JSON.stringify(DC23.buildUnifiedFsrsReviewQueue(null, undefined, {})) === '[]'
     && (() => { const m = DC23.computeFsrsSchedulerMetrics([], [], { nowMs: 1700000000000 });
-      return m.ok === true && m.version === '1.8.0' && m.totalTracked === 0 && m.dueCount === 0
+      return m.ok === true && m.version === '2.0.0' && m.totalTracked === 0 && m.dueCount === 0
         && m.highRiskCount === 0 && m.avgStability === 0 && m.avgDifficulty === 0
         && m.avgRetrievability === 0 && Object.keys(m.jlptRiskBreakdown).length === 6; })(),
-    '空/非法输入安全兜底：队列 → []，指标 → 全 0 十键合法结构（ok + version=1.8.0）');
-  const gateOk26 = DC23.validatePreDeliveryGate({ manifestVersion: '1.8.0', nodeAssertions: 5560, e2eAssertions: 450, failCount: 0, skipCount: 0, zipValid: true, tarValid: true });
+    '空/非法输入安全兜底：队列 → []，指标 → 全 0 十键合法结构（ok + version=2.0.0）');
+  const gateOk26 = DC23.validatePreDeliveryGate({ manifestVersion: '2.0.0', nodeAssertions: 5560, e2eAssertions: 450, failCount: 0, skipCount: 0, zipValid: true, tarValid: true });
   assert(gateOk26.ok === true && gateOk26.totalAssertions === 6010,
-    'validatePreDeliveryGate 升版 1.8.0 口径（5560/450/6010 边界全过 + totalAssertions=6010）');
+    'validatePreDeliveryGate 升版 2.0.0 口径（5560/450/6010 边界全过 + totalAssertions=6010）');
 
   console.log('== 7. Round25 v1.7.5 Track A 专项：路由解析下沉 / fsrs 白名单六字段落盘端到端（§4.1）==');
   assert(typeof DC23.resolveSwRouterAction === 'function' && typeof DC23.sanitizeVocabPatchPayload === 'function',
@@ -344,20 +350,20 @@ async function runSandbox(opts) {
     sw2.chrome.__onMessage({ type: 'GET_SYNC_STATUS' }, { url: 'chrome-extension://test/popup.html' }, (resp) => { done = true; resolve(resp); });
     setTimeout(() => { if (!done) resolve(null); }, 3000);
   });
-  assert(!!statusRep && statusRep.ok === true && statusRep.version === '1.8.0'
+  assert(!!statusRep && statusRep.ok === true && statusRep.version === '2.0.0'
     && statusRep.badgeState === 'is-synced' && statusRep.health === 'healthy'
     && statusRep.status === 'IDLE' && statusRep.pendingCount === 0
     && typeof statusRep.hlc === 'string' && statusRep.dispatchedBy === 'dispatchSyncSwAction',
-    'GET_SYNC_STATUS 端到端：空库装配响应（ok + version 1.8.0 + is-synced + healthy + N1 别名键 status/pendingCount + hlc 包装键）');
+    'GET_SYNC_STATUS 端到端：空库装配响应（ok + version 2.0.0 + is-synced + healthy + N1 别名键 status/pendingCount + hlc 包装键）');
 
   const telemRep = await new Promise((resolve) => {
     let done = false;
     sw2.chrome.__onMessage({ type: 'GET_SYNC_TELEMETRY' }, { url: 'chrome-extension://test/popup.html' }, (resp) => { done = true; resolve(resp); });
     setTimeout(() => { if (!done) resolve(null); }, 3000);
   });
-  assert(!!telemRep && telemRep.ok === true && telemRep.version === '1.8.0'
+  assert(!!telemRep && telemRep.ok === true && telemRep.version === '2.0.0'
     && typeof telemRep.successRate === 'number' && typeof telemRep.hlc === 'string',
-    'GET_SYNC_TELEMETRY 端到端：遥测快照响应（ok + version 1.8.0 + successRate + hlc 包装键）');
+    'GET_SYNC_TELEMETRY 端到端：遥测快照响应（ok + version 2.0.0 + successRate + hlc 包装键）');
 
   const confMissRep = await new Promise((resolve) => {
     let done = false;
@@ -397,7 +403,7 @@ async function runSandbox(opts) {
   const dispStatus27 = DC27.dispatchSyncSwAction('GET_SYNC_STATUS', null, {
     nowMs: 1700000000000, nodeId: 'sw', rawRetryState: { state: 'IDLE' }, rawConflicts: [], schedule: {}, logs: [],
   });
-  assert(dispStatus27.ok === true && dispStatus27.version === '1.8.0' && dispStatus27.status === 'IDLE'
+  assert(dispStatus27.ok === true && dispStatus27.version === '2.0.0' && dispStatus27.status === 'IDLE'
     && dispStatus27.pendingCount === 0 && dispStatus27.dispatchedBy === 'dispatchSyncSwAction'
     && typeof dispStatus27.hlc === 'string',
     'dispatchSyncSwAction GET_SYNC_STATUS 直调：快照装配 + N1 别名键 + 返回体包装（hlc/dispatchedBy）');
@@ -409,9 +415,9 @@ async function runSandbox(opts) {
   assert(swSrc27.includes("dispatchSyncSwAction('TRIGGER_SYNC_RETRY'") && swSrc27.includes("dispatchSyncSwAction('RESOLVE_SYNC_CONFLICT'")
     && swSrc27.includes("syncEndpointOf('GET_SYNC_STATUS'") && swSrc27.includes('buildSyncStatusLogView'),
     'SW 源码契约：同步四端点统一薄委托 dispatchSyncSwAction / syncEndpointOf + GET_SYNC_STATUS_LOG 装配下沉在场（OBS-27-1）');
-  const gateLow27 = DC27.validatePreDeliveryGate({ manifestVersion: '1.8.0', nodeAssertions: 5559, e2eAssertions: 450, failCount: 0, skipCount: 0, zipValid: true, tarValid: true });
+  const gateLow27 = DC27.validatePreDeliveryGate({ manifestVersion: '2.0.0', nodeAssertions: 5559, e2eAssertions: 450, failCount: 0, skipCount: 0, zipValid: true, tarValid: true });
   assert(gateLow27.ok === false && gateLow27.errors.some((e) => e.indexOf('nodeAssertions') >= 0),
-    'validatePreDeliveryGate 1.8.0 口径负边界：node 5559 < 5560 严格拦截');
+    'validatePreDeliveryGate 2.0.0 口径负边界：node 5559 < 5560 严格拦截');
   const persisted27 = (await sw2.chrome.storage.local.get('jpSyncRetryState')).jpSyncRetryState;
   assert(!!persisted27 && persisted27.state === 'BACKOFF_WAIT' && typeof persisted27.hlc === 'string',
     'TRIGGER_SYNC_RETRY 持久层：jpSyncRetryState 落盘携带 HLC 出站戳（Round27 演进钟连续）');
@@ -448,23 +454,23 @@ async function runSandbox(opts) {
   assert(w28.ok === true && JSON.stringify(w28.hotShardsToKeep) === '["h1"]' && JSON.stringify(w28.coldShardsToEvict) === '["h2","h3"]'
     && w28.maxCachedShards === 1 && w28.estimatedMemoryKb === 320,
     'computeShardWarmupBudget 沙箱直调：频次热分片 + 冷淘汰集 + 320KB 估算（SW 下沉点 1 委托面）');
-  const snap28 = DC28.validateReleaseSnapshotArtifacts({ version: '1.8.0', zipFileName: 'japanese-popup-translator-v1.8.0.zip', zipSizeBytes: 49172739, tarFileName: 'jp-translator-v1.8.0-round30-20261118-130000.tar.gz', tarSizeBytes: 52000000 }, { round: 30 });
+  const snap28 = DC28.validateReleaseSnapshotArtifacts({ version: '2.0.0', zipFileName: 'japanese-popup-translator-v2.0.0.zip', zipSizeBytes: 49172739, tarFileName: 'jp-translator-v2.0.0-round30-20261118-130000.tar.gz', tarSizeBytes: 52000000 }, { round: 30 });
   assert(snap28.ok === true
-    && DC28.validateReleaseSnapshotArtifacts({ version: '1.8.0', zipFileName: 'japanese-popup-translator-v1.8.0.zip', zipSizeBytes: 49172739, tarFileName: 'jp-translator-v1.8.0-round30-20261118-130000.tar.gz', tarSizeBytes: 700000000 }, { round: 30 }).ok === false,
+    && DC28.validateReleaseSnapshotArtifacts({ version: '2.0.0', zipFileName: 'japanese-popup-translator-v2.0.0.zip', zipSizeBytes: 49172739, tarFileName: 'jp-translator-v2.0.0-round30-20261118-130000.tar.gz', tarSizeBytes: 700000000 }, { round: 30 }).ok === false,
     'validateReleaseSnapshotArtifacts round30 窗口：52MB 放行 / 700MB 膨胀拦截（Round30 命名联动，裁决三 45~120MB 防膨胀）');
   assert(swSrc28.includes("'CONFIGURE_AUTO_SYNC_ALARM'")
     && swSrc28.includes('dispatchSyncAlarmAndNotify') && swSrc28.includes('computeShardWarmupBudget'),
     'SW 源码契约：CONFIGURE_AUTO_SYNC_ALARM 白名单 + dispatchSyncAlarmAndNotify / computeShardWarmupBudget 薄委托在场（§5 下沉点 1/2/3）');
-  assert(swSrc28.includes("SW_PERF_VERSION_FALLBACK = '1.8.0'"),
-    'SW 源码版本位：SW_PERF_VERSION_FALLBACK = 1.8.0（Round30 §2.1 冻结）');
+  assert(swSrc28.includes("SW_PERF_VERSION_FALLBACK = '2.0.0'"),
+    'SW 源码版本位：SW_PERF_VERSION_FALLBACK = 2.0.0（Round30 §2.1 冻结）');
   const swLines28 = swSrc28.split('\n').length - 1;
   assert(swLines28 <= 6545, `service-worker.js Round30 行数目标 ${swLines28} ≤ 6545（净零改动）`);
   assert(swLines28 <= DC28.SW_MAX_ALLOWED_PHYSICAL_LINES, 'service-worker.js 行数 ≤ dict-core 硬预算 6600（双重把关零回归）');
 
-  console.log('== 11. Round30 v1.8.0 Track A 专项：门槛单一来源注册表 / 出站回滚守卫 / 备份水位审计 / GET_SYNC_STATUS 扩展键（§3.2）==');
+  console.log('== 11. Round30 v2.0.0 Track A 专项：门槛单一来源注册表 / 出站回滚守卫 / 备份水位审计 / GET_SYNC_STATUS 扩展键（§3.2）==');
   const DC29 = sw2.__JP_DICT_CORE__;
   const reg29L = DC29.getRoundGateBaselineRegistry(30);
-  assert(!!reg29L && reg29L.round === 30 && reg29L.version === '1.8.0'
+  assert(!!reg29L && reg29L.round === 30 && reg29L.version === '2.0.0'
     && reg29L.nodeMinTotal === 5560 && reg29L.e2eMin === 450 && reg29L.totalMin === 6010
     && reg29L.e2ePort === 9430 && reg29L.e2eProfile === '/tmp/jpt-e2e-r30-9430'
     && reg29L.swGateMaxLines === 6550 && reg29L.swHardMaxLines === 6600
@@ -473,14 +479,14 @@ async function runSandbox(opts) {
     'getRoundGateBaselineRegistry(30)：13 项权威常量 + 16 套 suiteMins + 深度冻结（SW 沙箱直调 §3.2.1）');
   const ssot29 = DC29.verifyGateThresholdSingleSource({
     round: 30, manifestVersion: manifest.version, dictCoreVersion: DC29.DICT_CORE_VERSION,
-    exportLibVersion: DC29.EXPORT_LIB_VERSION, swFallbackVersion: '1.8.0',
+    exportLibVersion: DC29.EXPORT_LIB_VERSION, swFallbackVersion: '2.0.0',
     nodeMinTotal: 5560, e2eMin: 450, totalMin: 6010, e2ePort: 9430, swMaxGateLines: 6550,
     suiteMins: reg29L.suiteMins,
   });
   assert(ssot29.ok === true && ssot29.registryVersion === 'r30-gate-ssot-v1'
     && ssot29.versionAligned === true && ssot29.thresholdsAligned === true && ssot29.portAligned === true
     && ssot29.suiteMinDriftCount === 0 && ssot29.driftedKeys.length === 0,
-    'verifyGateThresholdSingleSource 沙箱直调：真实 1.8.0 四版本位 + 门禁常量对拍注册表 → ok:true 9 键全绿（OBS-29 ③）');
+    'verifyGateThresholdSingleSource 沙箱直调：真实 2.0.0 四版本位 + 门禁常量对拍注册表 → ok:true 9 键全绿（OBS-29 ③）');
   const out29 = DC29.reconcileMediaSyncOutboxRollback(
     [{ id: 'sw29-a', hlc: '1731888000000:0001:sw', updatedAt: 1731888000000 }, { id: 'sw29-b', updatedAt: 1731888000000 - 120001 }],
     { 'sw29-a': '1731888000000:0005:remote' },
@@ -490,7 +496,7 @@ async function runSandbox(opts) {
     && out29.guardStatus === 'reconciled',
     'reconcileMediaSyncOutboxRollback 沙箱直调：确认剥离 + 超窗 stale 丢弃 + causalFloorHlc 输出（8 键，§4.4.5）');
   const wm29 = DC29.evaluateBackupStorageWatermarkAudit(
-    [{ fileName: 'jp-translator-v1.8.0-round30-20261118-130000.tar.gz', sizeBytes: 52000000 }, { fileName: 'bloated.tar.gz', sizeBytes: 735262464 }],
+    [{ fileName: 'jp-translator-v2.0.0-round30-20261118-130000.tar.gz', sizeBytes: 52000000 }, { fileName: 'bloated.tar.gz', sizeBytes: 735262464 }],
     [{ fileName: 'misplaced26.tar.gz', sizeBytes: 50000000 }],
     { nowMs: 1731888000000 });
   assert(wm29.ok === false && wm29.backupCount === 2 && wm29.totalBackupBytes === 787262464
@@ -503,7 +509,7 @@ async function runSandbox(opts) {
     sw2.chrome.__onMessage({ type: 'GET_SYNC_STATUS' }, { url: 'chrome-extension://test/popup.html' }, (resp) => { done = true; resolve(resp); });
     setTimeout(() => { if (!done) resolve(null); }, 3000);
   });
-  assert(!!statusRep29 && statusRep29.ok === true && statusRep29.version === '1.8.0'
+  assert(!!statusRep29 && statusRep29.ok === true && statusRep29.version === '2.0.0'
     && statusRep29.outboxRollbackGuardStatus === 'clean' && statusRep29.gateRegistryVersion === 'r30-gate-ssot-v1'
     && typeof statusRep29.hlc === 'string' && typeof statusRep29.state === 'string',
     'GET_SYNC_STATUS Round30 扩展键端到端：outboxRollbackGuardStatus 缺省 clean + gateRegistryVersion r30-gate-ssot-v1（顶层既有键零回归；前置 retry 测试后 state 为既有状态机口径）');

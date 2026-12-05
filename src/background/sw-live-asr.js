@@ -194,14 +194,78 @@ async function ingestLiveCue(rawCue, explicitTabId, wantTranslate, sender) {
     if (ring.length > 200) ring.splice(0, ring.length - 200);
     LIVE_TRANSCRIPT_RING.set(tabId, ring);
   }
+  let relayedToTab = false;
   if (sender && sender.tab && sender.tab.id != null && Number(sender.frameId) > 0 && chrome.tabs && chrome.tabs.sendMessage) {
     chrome.tabs.sendMessage(sender.tab.id, { type: 'LIVE_CUE_RELAY', cue: cue, fromSubframe: true }, { frameId: 0 }).catch(function () {});
-  } else if (tabId && (cue.source === 'live-asr' || cue.source === 'asr') && chrome.tabs && chrome.tabs.sendMessage) {
+    relayedToTab = true;
+  } else if (tabId && (cue.source === 'live-asr' || cue.source === 'asr' || cue.source === 'local-mlx' || cue.source === 'browser-soda' || cue.source === 'browser-soda-visible') && chrome.tabs && chrome.tabs.sendMessage) {
     chrome.tabs.sendMessage(tabId, { type: 'LIVE_ASR_CUE', cue: cue }, { frameId: 0 }).catch(function () {});
+    relayedToTab = true;
   }
   broadcastLiveTranscript({ type: 'LIVE_CUE', tabId: tabId, cue: cue });
-  return { ok: true, cue: cue };
+  return { ok: true, cue: cue, relayedToTab: relayedToTab };
 }
+
+async function handleVodTranscriptLoad(msg, sender) {
+  const tabId = await resolveTargetTabId(msg && msg.tabId, sender);
+  const rawList = Array.isArray(msg && msg.cues) ? msg.cues : [];
+  if (!rawList.length) return { ok: false, error: 'EMPTY_VOD_CUES' };
+  const cap = Math.min(rawList.length, 400);
+  const normalized = [];
+  const now = Date.now();
+  for (let i = 0; i < cap; i++) {
+    const c = rawList[i];
+    if (!c || !c.text) continue;
+    normalized.push({
+      id: String(c.id || ('vod_' + tabId + '_' + i)),
+      tabId: tabId,
+      text: String(c.text).trim().slice(0, 600),
+      zh: String(c.zh || c.translation || ''),
+      translation: String(c.translation || c.zh || ''),
+      startSec: Number.isFinite(Number(c.startSec)) ? Number(c.startSec) : null,
+      endSec: Number.isFinite(Number(c.endSec)) ? Number(c.endSec) : null,
+      durationMs: Number(c.durationMs) || 3200,
+      isFinal: true,
+      source: String(c.source || (msg.platform ? msg.platform + '-vod' : 'vod')),
+      platform: String(c.platform || msg.platform || 'youtube'),
+      sourceUrl: String(c.sourceUrl || msg.url || ''),
+      sourceTitle: String(c.sourceTitle || msg.title || ''),
+      ts: now + i,
+      timestamp: now + i,
+    });
+  }
+  if (tabId) {
+    LIVE_TRANSCRIPT_RING.set(tabId, normalized.slice(-200));
+  }
+  broadcastLiveTranscript({
+    type: 'VOD_TRANSCRIPT',
+    tabId: tabId,
+    platform: String((msg && msg.platform) || 'youtube'),
+    title: String((msg && msg.title) || ''),
+    url: String((msg && msg.url) || ''),
+    cues: normalized,
+  });
+  return { ok: true, count: normalized.length, tabId: tabId };
+}
+
+function wireLiveAsrLifecycleListeners() {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.onRemoved && typeof chrome.tabs.onRemoved.addListener === 'function') {
+      chrome.tabs.onRemoved.addListener(function (closedTabId) {
+        const tid = Number(closedTabId) || 0;
+        if (!tid) return;
+        const sess = LIVE_ASR_SESSIONS.get(tid);
+        if (sess && sess.active) {
+          stopLiveAsrSession({ tabId: tid }, null).catch(function () {});
+        }
+        LIVE_ASR_SESSIONS.delete(tid);
+        LIVE_TRANSCRIPT_RING.delete(tid);
+        BUBBLE_KNOWN_BUCKETS.delete(String(tid));
+      });
+    }
+  } catch (_) {}
+}
+wireLiveAsrLifecycleListeners();
 
 function handleLiveAsrAndNewsPort(port) {
   if (!port) return false;
@@ -215,7 +279,7 @@ function handleLiveAsrAndNewsPort(port) {
         const cues = tid ? (LIVE_TRANSCRIPT_RING.get(tid) || []) : Array.from(LIVE_TRANSCRIPT_RING.values()).flat().slice(-150);
         try { port.postMessage({ type: 'LIVE_HISTORY', tabId: tid, cues: cues, status: getLiveAsrStatusSync(tid) }); } catch (_) {}
       } else if (msg.type === 'VISIBLE_SODA_CUE' && msg.cue) {
-        ingestLiveCue(msg.cue, tid || null, false, null).catch(function () {});
+        ingestLiveCue(msg.cue, tid || null, msg.cue.isFinal !== false, null).catch(function () {});
       }
     });
     try { port.postMessage({ type: 'LIVE_HISTORY', cues: Array.from(LIVE_TRANSCRIPT_RING.values()).flat().slice(-120), status: getLiveAsrStatusSync(0) }); } catch (_) {}
@@ -247,7 +311,9 @@ function handleLiveAsrAndNewsPort(port) {
       const isFinal = msg.type === 'ASR_FINAL' || msg.type === 'final' || Boolean(msg.isFinal || (msg.cue && msg.cue.isFinal));
       const cueObj = Object.assign({}, msg.cue || {}, { text: text, isFinal: isFinal, t0: Number(msg.t0 != null ? msg.t0 : (msg.cue && msg.cue.t0)) || 0, t1: Number(msg.t1 != null ? msg.t1 : (msg.cue && msg.cue.t1)) || 0, source: msg.engine || (msg.cue && msg.cue.source) || 'asr', timestamp: Date.now() });
       ingestLiveCue(cueObj, tid, isFinal && msg.translate !== false, null).then(function (res) {
-        if (tid && res && res.cue && chrome.tabs && chrome.tabs.sendMessage) chrome.tabs.sendMessage(tid, { type: 'LIVE_ASR_CUE', cue: res.cue }, { frameId: 0 }).catch(function () {});
+        if (tid && res && res.cue && !res.relayedToTab && chrome.tabs && chrome.tabs.sendMessage) {
+          chrome.tabs.sendMessage(tid, { type: 'LIVE_ASR_CUE', cue: res.cue }, { frameId: 0 }).catch(function () {});
+        }
       }).catch(function () {});
     });
     return true;

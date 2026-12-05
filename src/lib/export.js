@@ -30,20 +30,84 @@ export function sanitizeCsvCell(value) {
   return `"${v.replace(/"/g, '""')}"`;
 }
 
+// v2.0：视频时间戳链接构建（YouTube ?t=Ns / Twitch VOD ?t=XhYmZs / Bilibili ?t=N）
+export function formatSourceUrlWithTime(url, t) {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  const n = Number(t);
+  if (!Number.isFinite(n) || n < 0 || n > 86400) return raw;
+  const secs = Math.round(n);
+  const hashIdx = raw.indexOf('#');
+  const base = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+  const hash = hashIdx >= 0 ? raw.slice(hashIdx) : '';
+  const sep = base.indexOf('?') >= 0 ? '&' : '?';
+  if (/youtube\.com|youtu\.be/i.test(base)) {
+    const val = secs + 's';
+    const next = /[?&]t=[^&#]*/.test(base) ? base.replace(/([?&]t=)[^&#]*/, '$1' + val) : base + sep + 't=' + val;
+    return next + hash;
+  }
+  if (/twitch\.tv\/videos\//i.test(base)) {
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    const s = secs % 60;
+    const val = `${h}h${m}m${s}s`;
+    const next = /[?&]t=[^&#]*/.test(base) ? base.replace(/([?&]t=)[^&#]*/, '$1' + val) : base + sep + 't=' + val;
+    return next + hash;
+  }
+  if (/bilibili\.com\/video\//i.test(base)) {
+    const next = /[?&]t=[^&#]*/.test(base) ? base.replace(/([?&]t=)[^&#]*/, '$1' + secs) : base + sep + 't=' + secs;
+    return next + hash;
+  }
+  return raw;
+}
+
+function itemVideoTime(x) {
+  if (!x || typeof x !== 'object') return null;
+  const v = x.t != null ? x.t : x.videoTime;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 && n <= 86400 ? Math.round(n) : null;
+}
+
+function itemSourceUrl(x) {
+  if (!x || typeof x !== 'object') return '';
+  const u = String(x.url || x.sourceUrl || '').trim();
+  return u ? formatSourceUrlWithTime(u, itemVideoTime(x)) : '';
+}
+
+function itemAllSentences(x) {
+  const bag = [];
+  const push = (s) => {
+    const t = String(s == null ? '' : s).trim();
+    if (t && bag.indexOf(t) < 0) bag.push(t);
+  };
+  push(x && x.sentence);
+  if (x && Array.isArray(x.sentences)) x.sentences.forEach(push);
+  return bag;
+}
+
 export function toAnkiCsv(list) {
   // 1.4.8：BOM（Excel 打开日文不乱码）+ Anki 2.1.55+ 文件头（自动识别分隔符/列名/牌组）
+  // v2.0：Reading 附音调 [pitch]、Back 附全部例句/JLPT、Source 附视频时间戳直链
   const header = ['Front', 'Reading', 'Back', 'Tags', 'Source'].map(sanitizeCsvCell).join(',');
   const rows = list.map((x) => {
     const senseText = (Array.isArray(x.senses) ? x.senses : [])
       .map((s) => (s && Array.isArray(s.terms) ? s.terms.join('、') : ''))
       .filter(Boolean)
       .join(' / ');
-    const backParts = [x.pos, x.meaning, senseText, x.sentence ? `例：${x.sentence}` : ''].filter(Boolean);
+    const sents = itemAllSentences(x);
+    const reading = [x.kana || '', x.pitch ? `[${x.pitch}]` : ''].filter(Boolean).join(' ');
+    const backParts = [
+      x.jlpt ? `[${x.jlpt}]` : '',
+      x.pos,
+      x.meaning,
+      senseText,
+      sents.length ? `例：${sents.join(' ／ ')}` : '',
+    ].filter(Boolean);
     const back = backParts.join(' | ');
-    const source = String(x.url || x.title || '');
+    const source = itemSourceUrl(x) || String(x.title || x.sourceTitle || '');
     return [
       sanitizeCsvCell(x.word || ''),
-      sanitizeCsvCell(x.kana || ''),
+      sanitizeCsvCell(reading),
       sanitizeCsvCell(back),
       sanitizeCsvCell(ankiTagsValue(x)), // 1.6.3：Tags 列并入用户自定义标签（空格分隔）
       sanitizeCsvCell(source),
@@ -64,18 +128,27 @@ function escapeAnkiField(v) {
   return String(v ?? '').replace(/\\/g, '\\\\').replace(/\t/g, ' ').replace(/\r?\n/g, '<br>');
 }
 
-// 1.5.1：富背面构建（假名/词性/释义/义项/例句/来源，<br> 换行）——
+// 1.5.1/v2.0：富背面构建（假名/音调/JLPT/词性/释义/义项/例句/来源，<br> 换行）——
 // TSV 全量导出与 AnkiConnect 同步共用同一份背面，口径不漂移
 function ankiBackEnriched(x) {
   const senseText = (Array.isArray(x.senses) ? x.senses : [])
     .map((s, i) => (s && Array.isArray(s.terms) ? `义项${i + 1} ${s.pos ? s.pos + ' ' : ''}${s.terms.join('、')}` : ''))
     .filter(Boolean)
     .join('<br>');
-  const sentences = (Array.isArray(x.sentences) ? x.sentences : [])
-    .filter((s, i, arr) => s && arr.indexOf(s) === i)
+  const sentences = itemAllSentences(x)
     .map((s) => `例句 ${s}`)
     .join('<br>');
-  return [x.kana, x.pos, x.meaning, senseText, sentences, x.title ? `来源 ${x.title}` : '']
+  const srcTitle = String(x.title || x.sourceTitle || '');
+  return [
+    x.kana,
+    x.pitch ? `音调 ${x.pitch}` : '',
+    x.jlpt ? `JLPT ${x.jlpt}` : '',
+    x.pos,
+    x.meaning,
+    senseText,
+    sentences,
+    srcTitle ? `来源 ${srcTitle}` : '',
+  ]
     .filter(Boolean)
     .map(escapeAnkiField)
     .join('<br>');
@@ -89,7 +162,7 @@ export function toAnkiTsvEnriched(list) {
       escapeAnkiField(x.word || ''),
       ankiBackEnriched(x),
       escapeAnkiField(ankiTagsValue(x)), // 1.6.3：标签列并入用户自定义标签
-      escapeAnkiField(String(x.url || x.title || '')),
+      escapeAnkiField(itemSourceUrl(x) || String(x.title || x.sourceTitle || '')),
     ].join('\t'));
   }
   return lines.join('\n');
@@ -98,9 +171,9 @@ export function toAnkiTsvEnriched(list) {
 // —— 1.5.1 AnkiConnect 一键同步（Anki 桌面端 + AnkiConnect 插件 2055492159，默认端口 8765）——
 // AnkiConnect 服务端带 Access-Control-Allow-Origin: *，扩展页可直接 fetch，无需额外 manifest 权限
 
-// 1.5.1：卡片正面——纯词 + 假名（本地词表无音调数据，不标音调）
+// 1.5.1/v2.0：卡片正面——词 + 假名 + 可选音调
 function ankiFront(x) {
-  return String(x.word || '') + (x.kana ? `（${x.kana}）` : '');
+  return String(x.word || '') + (x.kana ? `（${x.kana}）` : '') + (x.pitch ? ` [${x.pitch}]` : '');
 }
 
 // 1.5.1：单次 AnkiConnect 调用（POST JSON；result=动作结果，error=业务错误）
@@ -123,13 +196,45 @@ async function ankiInvoke(action, params) {
   return data.result;
 }
 
-// 1.5.1：推送整份词表到指定牌组。
-// 动作序列：deckNames（缺牌组则 createDeck）→ addNotes（allowDuplicate:false，
-// 返回 null 的条目=重复跳过；不做 findNotes 预查重，重复交给 addNotes 侧挡）。
-// 返回 { added, skipped, total, error? }；fetch 抛错（Anki 未运行/未装插件）→ 固定 error 提示。
-export async function ankiConnectPush(list, deckName) {
+// 1.5.1/v2.0：推送整份词表到指定牌组。
+// options 可选：{ useMiningModel?: boolean, resolveAudioClip?: (item)=>Promise<string|null> }
+// 启用 useMiningModel 时优先使用 JP-Mining-v2 富模板并在存在 audioClipId 时经 storeMediaFile 上传原声切片；
+// 未传 options 时保持 1.5.1 2-arg Basic addNotes 行为 100% 向后兼容。
+export async function ankiConnectPush(list, deckName, options) {
   const items = Array.isArray(list) ? list : [];
   const deck = String(deckName || '日语生词本');
+  const opts = options && typeof options === 'object' ? options : null;
+  if (opts && opts.useMiningModel) {
+    let added = 0;
+    let skipped = 0;
+    for (const x of items) {
+      let audioDataUrl = '';
+      if (typeof opts.resolveAudioClip === 'function' && (x.audioClipId || x.audioMeta)) {
+        try { audioDataUrl = (await opts.resolveAudioClip(x)) || ''; } catch (_) { audioDataUrl = ''; }
+      }
+      const r = await ankiConnectPushMiningCard({
+        id: x.id,
+        word: x.word,
+        reading: x.kana || '',
+        pitch: x.pitch || '',
+        meaning: x.meaning || '',
+        sentence: x.sentence || (Array.isArray(x.sentences) && x.sentences[0]) || '',
+        sourceTitle: x.title || x.sourceTitle || '',
+        sourceUrl: itemSourceUrl(x),
+        audioDataUrl: audioDataUrl,
+        tags: statusTagList(x).concat(userTagList(x)),
+      }, { deckName: deck, modelName: 'JP-Mining-v2' });
+      if (r && r.ok) {
+        if (r.duplicate) skipped++;
+        else added++;
+      } else if (r && r.code === 'ANKI_UNREACHABLE') {
+        return { added, skipped, total: items.length, error: 'Anki 未运行或 AnkiConnect 未安装' };
+      } else {
+        skipped++;
+      }
+    }
+    return { added, skipped, total: items.length };
+  }
   try {
     // ① 牌组：已存在直接用，缺失则建
     const names = await ankiInvoke('deckNames');
@@ -184,15 +289,20 @@ export function toMarkdown(list, title = '日语生词本') {
   for (const x of list) {
     lines.push(`## ${x.word}`);
     if (x.kana) lines.push(`- 假名：${x.kana}`);
+    if (x.pitch) lines.push(`- 音调：${x.pitch}`);
+    if (x.jlpt) lines.push(`- JLPT：${x.jlpt}`);
     if (x.pos) lines.push(`- 词性：${x.pos}`);
     if (x.meaning) lines.push(`- 释义：${x.meaning}`);
     const senses = Array.isArray(x.senses) ? x.senses : [];
     senses.forEach((s, i) => {
       if (s && Array.isArray(s.terms)) lines.push(`- 义项${i + 1}：${s.pos ? s.pos + ' ' : ''}${s.terms.join('、')}`);
     });
-    if (x.sentence) lines.push(`- 例句：${x.sentence}`);
-    if (x.title) lines.push(`- 来源：${x.title}`);
-    if (x.url) lines.push(`- 链接：${x.url}`);
+    const sents = itemAllSentences(x);
+    if (sents.length) lines.push(`- 例句：${sents.join(' ／ ')}`);
+    const srcTitle = String(x.title || x.sourceTitle || '');
+    if (srcTitle) lines.push(`- 来源：${srcTitle}`);
+    const srcUrl = itemSourceUrl(x);
+    if (srcUrl) lines.push(`- 链接：${srcUrl}`);
     // 1.6.3：用户自定义标签（#前缀胶囊风格）
     const userTags = userTagList(x);
     if (userTags.length) lines.push(`- 标签：${userTags.map((t) => '#' + t).join(' ')}`);
@@ -1306,13 +1416,13 @@ export const DICT_CORE_REQUIRED_FUNCTIONS = Object.freeze([
 // Round25（§4.1 Track A）：SW 物理行数上限收口至 6,600（结构化瘦身路由器/补丁规整下沉后的新预算；与 dict-core.js 同值镜像）
 export const SW_MAX_ALLOWED_PHYSICAL_LINES = 6600;
 // Round22 §2.1 冻结常量：核心纯函数库协议版本 / SW 性能遥测滑窗上限 / 发布包必需顶层条目
-export const DICT_CORE_VERSION = '1.8.0';
+export const DICT_CORE_VERSION = '2.0.0';
 export const SW_PERF_MAX_SAMPLES = 50;
 export const RELEASE_REQUIRED_ZIP_ENTRIES = Object.freeze(['manifest.json', 'src/', 'icons/', 'README.md']);
 // Round23 §2.3 Track A 冻结常量：SW 遥测快照协议版本 / 错题治理排序模式白名单 / 导出库协议版本
-export const SW_PERF_SNAPSHOT_VERSION = '1.8.0';
+export const SW_PERF_SNAPSHOT_VERSION = '2.0.0';
 export const MISTAKE_GOV_SORT_MODES = Object.freeze(['wrongCount_desc', 'lastWrongAt_desc', 'word_asc']);
-export const EXPORT_LIB_VERSION = '1.8.0';
+export const EXPORT_LIB_VERSION = '2.0.0';
 // Round27 §2.3 Track A 冻结常量：HLC 最大前向漂移 / 六大业务字段白名单（与 dict-core.js 同值镜像）
 export const MAX_HLC_DRIFT_MS = 60000;
 export const HLC_FIELD_KEYS = Object.freeze(['meaning', 'reading', 'jlpt', 'tags', 'examples', 'fsrs']);
@@ -1749,8 +1859,8 @@ export function computeSwPerfTelemetrySummary(rawLog) {
 // 须 > 45,000,000 且 < enforceTarCeilingBytes（缺省 120,000,000）——既拦截缺词库残桩假包，又硬断言
 // 外部备份 tar 已排除 releases/*.zip 与 releases/*.tar.gz（终结 700 MB 级膨胀）。
 // 返回 5 键逐字冻结结构 { ok, versionMatched, zipValid, tarValid, errors }。
-const RELEASE_ZIP_FILE_NAME = 'japanese-popup-translator-v1.8.0.zip';
-const RELEASE_TAR_NAME_RE = /^jp-translator-v1\.8\.0-round30-\d{8}-\d{6}\.tar\.gz$/;
+const RELEASE_ZIP_FILE_NAME = 'japanese-popup-translator-v2.0.0.zip';
+const RELEASE_TAR_NAME_RE = /^jp-translator-v2\.0\.0-round30-\d{8}-\d{6}\.tar\.gz$/;
 // Round27 O2（§3.2 A.3.2）：残桩判定阈值（1 MiB）与备份快照命名模式（历史遗留残桩一并拦截）
 const SNAPSHOT_STUB_SIZE_MAX = 1048576;
 const BACKUP_TAR_NAME_ANY_RE = /^jp-translator-v[\d.]+-round[\w]+-.+\.tar\.gz$/;
@@ -1782,7 +1892,7 @@ export function validateReleaseSnapshotArtifacts(snapshotMeta, options) {
     ? (Number.isFinite(optCeiling) && optCeiling > 0 ? optCeiling : SNAPSHOT_TAR_CEILING_BYTES_DEFAULT)
     : Infinity;
   const tarSizeOk = Number.isFinite(tarSize) && tarSize > tarFloorBytes && tarSize < tarCeilingBytes;
-  if (!tarNameOk) errors.push('tarFileName 须匹配 jp-translator-v1.8.0-round30-YYYYMMDD-HHMMSS.tar.gz');
+  if (!tarNameOk) errors.push('tarFileName 须匹配 jp-translator-v2.0.0-round30-YYYYMMDD-HHMMSS.tar.gz');
   if (!tarSizeOk) errors.push('tarSizeBytes 须大于 ' + tarFloorBytes + ' 字节'
     + (r28WindowActive ? ' 且小于 ' + tarCeilingBytes + ' 字节（round28 45~120MB 防膨胀窗口）' : '（>10MB）'));
   let entriesValid = true;
@@ -1897,7 +2007,7 @@ export function filterMistakeGovernanceEntries(entries, options) {
 // 硬门禁规则（§2.3 Track A 冻结，Round29 v1.7.9 升版）：manifestVersion === '1.7.9'、failCount === 0、
 // skipCount === 0、nodeAssertions >= 5560、e2eAssertions >= 450、totalAssertions >= 6010、
 // zipValid === true、tarValid === true。
-const PRE_DELIVERY_MANIFEST_VERSION = '1.8.0';
+const PRE_DELIVERY_MANIFEST_VERSION = '2.0.0';
 const PRE_DELIVERY_MIN_NODE_ASSERTIONS = 5560;
 const PRE_DELIVERY_MIN_E2E_ASSERTIONS = 450;
 const PRE_DELIVERY_MIN_TOTAL_ASSERTIONS = 6010;
@@ -4144,7 +4254,7 @@ const ROUND_GATE_BASELINE_REGISTRIES = r29DeepFreeze({
   },
   30: {
     round: 30,
-    version: '1.8.0',
+    version: '2.0.0',
     registryVersion: GATE_SSOT_REGISTRY_VERSION,
     nodeMinTotal: 5560,
     e2eMin: 450,

@@ -1,4 +1,4 @@
-// 日语划词翻译 - v1.8.0（Round 30）：Offscreen 长驻内录 + 30s 环形缓冲 + 双引擎实时 ASR
+// 日语划词翻译 - v2.0.0（Round 30）：Offscreen 长驻内录 + 30s 环形缓冲 + 双引擎实时 ASR
 // 职责：
 //   1. tabCapture 拿到音轨第 1 步立即 sourceNode.connect(audioCtx.destination) 恢复扬声器原声防静音；
 //   2. AudioWorkletNode（pcm-worklet.js）重采样 16kHz 单声道 PCM 写入 Float32Array(16000 * 30) 环形缓冲；
@@ -25,6 +25,8 @@
   const BATCH_MIN_SAMPLES = Math.round(ASR_SAMPLE_RATE * 0.6);    // 0.6s 最短有效语音
   const LEFT_OVERLAP_SAMPLES = Math.round(ASR_SAMPLE_RATE * 0.3); // 0.3s = 4,800 samples
   const MAX_IN_FLIGHT = 1;
+  const MLX_HTTP_TIMEOUT_MS = 8000;
+  const MLX_WS_MAX_RECONNECTS = 5;
   const SODA_FAST_FAIL_WINDOW_MS = 800;
 
   // 第四层防幻觉：日语 YouTube / Whisper 典型低能量短句幻觉词表与连续复读正则
@@ -529,6 +531,8 @@
       destNode: null,
       destTrack: null,
       ws: null,
+      wsReconnectTimer: null,
+      wsReconnectAttempts: 0,
       sr: null,
       inFlightCount: 0,
       voicedChunks: [],
@@ -742,6 +746,7 @@
     const mlxParams = buildMlxTranscriptionParams({ speechRatio: speechRatio, hotwords: session.hotwords });
 
     session.inFlightCount++;
+    let httpTimer = null;
     try {
       const fd = new FormData();
       const blob = new Blob([wavBytes], { type: 'audio/wav' });
@@ -750,13 +755,23 @@
         if (mlxParams[k] !== '') fd.append(k, String(mlxParams[k]));
       });
 
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      if (ctrl) {
+        httpTimer = setTimeout(function () {
+          try { ctrl.abort(); } catch (_) {}
+        }, MLX_HTTP_TIMEOUT_MS);
+      }
+
       const resp = await fetch(session.asrBaseUrl + '/v1/audio/transcriptions', {
         method: 'POST',
         body: fd,
+        signal: ctrl ? ctrl.signal : undefined,
       });
+      if (httpTimer) { clearTimeout(httpTimer); httpTimer = null; }
       if (!resp || !resp.ok) {
         throw new Error('MLX HTTP ' + (resp ? resp.status : 'ERR'));
       }
+      session.httpFailCount = 0;
       const data = await resp.json();
       const text = data && typeof data.text === 'string' ? data.text : '';
       if (text && session.active) {
@@ -768,6 +783,7 @@
         });
       }
     } catch (err) {
+      if (httpTimer) { clearTimeout(httpTimer); httpTimer = null; }
       session.httpFailCount = (session.httpFailCount || 0) + 1;
       // 连续网络异常且处于 auto 模式 → 无缝降级至浏览器本地 SODA
       if (session.httpFailCount >= 2 && session.requestedEngine === 'auto' && session.active) {
@@ -785,8 +801,109 @@
         startBrowserSodaEngine(session).catch(function () {});
       }
     } finally {
+      if (httpTimer) { clearTimeout(httpTimer); httpTimer = null; }
       session.inFlightCount = Math.max(0, session.inFlightCount - 1);
     }
+  }
+
+  function scheduleMlxWsReconnect(session) {
+    if (!session || !session.active || session.activeEngine !== 'local-mlx') return;
+    if (session.wsReconnectTimer) return;
+    if ((session.wsReconnectAttempts || 0) >= MLX_WS_MAX_RECONNECTS) return;
+    const attempt = (session.wsReconnectAttempts || 0) + 1;
+    session.wsReconnectAttempts = attempt;
+    const delayMs = Math.min(24000, 3000 * Math.pow(2, attempt - 1));
+    session.wsReconnectTimer = setTimeout(function () {
+      session.wsReconnectTimer = null;
+      if (!session.active || session.activeEngine !== 'local-mlx' || session.transportMode === 'mlx-ws') return;
+      connectMlxWebSocket(session).then(function (ok) {
+        if (ok && session.active) {
+          session.wsReconnectAttempts = 0;
+          postToSw({
+            type: 'ASR_STATUS',
+            tabId: session.tabId,
+            active: true,
+            activeEngine: 'local-mlx',
+            transportMode: 'mlx-ws',
+            fallbackReason: '',
+          });
+        } else if (session.active && session.activeEngine === 'local-mlx') {
+          scheduleMlxWsReconnect(session);
+        }
+      }).catch(function () {});
+    }, delayMs);
+  }
+
+  function connectMlxWebSocket(session) {
+    if (typeof WebSocket !== 'function' || !session || !session.active) return Promise.resolve(false);
+    return new Promise(function (resolve) {
+      let settled = false;
+      let ws = null;
+      const finish = function (ok) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(ok);
+      };
+      const timer = setTimeout(function () {
+        try { if (ws) ws.close(); } catch (_) {}
+        finish(false);
+      }, 1100);
+      try {
+        ws = new WebSocket(toAsrWebSocketUrl(session.asrBaseUrl));
+        ws.binaryType = 'arraybuffer';
+        ws.onopen = function () {
+          session.ws = ws;
+          session.transportMode = 'mlx-ws';
+          session.wsReconnectAttempts = 0;
+          try {
+            ws.send(JSON.stringify({
+              type: 'config',
+              language: 'ja',
+              sample_rate: ASR_SAMPLE_RATE,
+              condition_on_previous_text: false,
+              no_speech_threshold: 0.6,
+            }));
+          } catch (_) {}
+          finish(true);
+        };
+        ws.onmessage = function (ev) {
+          if (!session.active) return;
+          try {
+            const payload = typeof ev.data === 'string' ? JSON.parse(ev.data) : null;
+            if (!payload || !payload.text) return;
+            const isFinal = payload.type === 'final' || payload.is_final === true || payload.final === true;
+            emitCue(session, payload.text, isFinal, {
+              durationMs: Number(payload.durationMs || payload.duration_ms) || 2400,
+            });
+          } catch (_) {}
+        };
+        ws.onerror = function () { finish(false); };
+        ws.onclose = function () {
+          if (!settled) {
+            finish(false);
+            return;
+          }
+          if (session.active && session.ws === ws && session.activeEngine === 'local-mlx') {
+            // 运行中 WS 断开 → 立即切 HTTP 微批保连续性，同时后台指数退避尝试恢复 WS 低延迟流
+            session.ws = null;
+            session.transportMode = 'mlx-http';
+            session.fallbackReason = 'mlx-ws-closed';
+            postToSw({
+              type: 'ASR_STATUS',
+              tabId: session.tabId,
+              active: true,
+              activeEngine: 'local-mlx',
+              transportMode: 'mlx-http',
+              fallbackReason: session.fallbackReason,
+            });
+            scheduleMlxWsReconnect(session);
+          }
+        };
+      } catch (_) {
+        finish(false);
+      }
+    });
   }
 
   // 主引擎启动：先探活 :8090 并尝试 WS /v1/audio/stream，不支持 WS 则退回 HTTP /v1/audio/transcriptions
@@ -796,73 +913,7 @@
 
     // 1. 尝试 WebSocket 流式接口（1100ms 建连超时）
     if (typeof WebSocket === 'function') {
-      const wsConnected = await new Promise(function (resolve) {
-        let settled = false;
-        let ws = null;
-        const finish = function (ok) {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          resolve(ok);
-        };
-        const timer = setTimeout(function () {
-          try { if (ws) ws.close(); } catch (_) {}
-          finish(false);
-        }, 1100);
-        try {
-          ws = new WebSocket(toAsrWebSocketUrl(session.asrBaseUrl));
-          ws.binaryType = 'arraybuffer';
-          ws.onopen = function () {
-            session.ws = ws;
-            session.transportMode = 'mlx-ws';
-            try {
-              ws.send(JSON.stringify({
-                type: 'config',
-                language: 'ja',
-                sample_rate: ASR_SAMPLE_RATE,
-                condition_on_previous_text: false,
-                no_speech_threshold: 0.6,
-              }));
-            } catch (_) {}
-            finish(true);
-          };
-          ws.onmessage = function (ev) {
-            if (!session.active) return;
-            try {
-              const payload = typeof ev.data === 'string' ? JSON.parse(ev.data) : null;
-              if (!payload || !payload.text) return;
-              const isFinal = payload.type === 'final' || payload.is_final === true || payload.final === true;
-              emitCue(session, payload.text, isFinal, {
-                durationMs: Number(payload.durationMs || payload.duration_ms) || 2400,
-              });
-            } catch (_) {}
-          };
-          ws.onerror = function () { finish(false); };
-          ws.onclose = function () {
-            if (!settled) {
-              finish(false);
-              return;
-            }
-            if (session.active && session.ws === ws && session.activeEngine === 'local-mlx') {
-              // 运行中 WS 断开 → 记录降级原因并切到 HTTP 微批轮询（避免高频 WS 重连风暴）
-              session.ws = null;
-              session.transportMode = 'mlx-http';
-              session.fallbackReason = 'mlx-ws-closed';
-              postToSw({
-                type: 'ASR_STATUS',
-                tabId: session.tabId,
-                active: true,
-                activeEngine: 'local-mlx',
-                transportMode: 'mlx-http',
-                fallbackReason: session.fallbackReason,
-              });
-            }
-          };
-        } catch (_) {
-          finish(false);
-        }
-      });
-
+      const wsConnected = await connectMlxWebSocket(session);
       if (wsConnected) {
         postToSw({
           type: 'ASR_STATUS',
@@ -1063,6 +1114,7 @@
     activeSession = null;
     if (!s) return { ok: true, active: false };
     s.active = false;
+    try { if (s.wsReconnectTimer) { clearTimeout(s.wsReconnectTimer); s.wsReconnectTimer = null; } } catch (_) {}
     try { if (s.sr) { s.sr.onend = null; s.sr.abort(); } } catch (_) {}
     try { if (s.ws) s.ws.close(); } catch (_) {}
     try { if (s.workletNode && s.workletNode.port) s.workletNode.port.postMessage({ type: 'STOP' }); } catch (_) {}

@@ -1,4 +1,4 @@
-// 日语划词翻译 - 专业日语新闻深度精读套件（v1.8.0）
+// 日语划词翻译 - 专业日语新闻深度精读套件（v2.0.0）
 // 注入顺序：content-video.js → content-live.js → content-news.js → content.js
 // 挂载：globalThis.__JP_NEWS_KIT__（及 CommonJS module.exports 供 Node 单测）
 // 核心能力：
@@ -82,6 +82,14 @@
       noiseSelectors: ['.ranking-box', '.related-articles', '.author-box', 'aside', 'nav', 'footer'],
     },
     {
+      id: 'x',
+      hostRe: /(^|\.)(x\.com|twitter\.com)$/i,
+      isX: true,
+      mainSelectors: ['main[role="main"]', '[data-testid="primaryColumn"]', 'main'],
+      paraSelector: '[data-testid="tweetText"], [data-testid="twitterArticleRichTextView"] p, [data-testid="twitterArticleRichTextView"] h1, [data-testid="twitterArticleRichTextView"] h2, [data-testid="twitterArticleRichTextView"] blockquote',
+      noiseSelectors: ['[data-testid="sidebarColumn"]', '[data-testid="trend"]', '[data-testid="UserCell"]', 'aside', 'nav', 'header', 'footer'],
+    },
+    {
       id: 'itmedia',
       hostRe: /(^|\.)(itmedia\.co\.jp|impress\.co\.jp|diamond\.jp)$/i,
       mainSelectors: ['#cmsBody', '.tmplArticle', '.article-body', 'main article', 'article'],
@@ -89,8 +97,66 @@
     },
   ];
 
+  function isXSite(url) {
+    const host = parseHostname(url);
+    return /(^|\.)(x\.com|twitter\.com)$/i.test(host);
+  }
+
+  // 从 X 推文元素（或其子文本节点）提取真实推文永久链接与作者 @handle（支持主推/引用推/回复）
+  function extractXTweetContext(el, fallbackUrl, fallbackTitle) {
+    const out = {
+      url: String(fallbackUrl || ''),
+      title: String(fallbackTitle || ''),
+      handle: '',
+      isQuote: false,
+      isX: false,
+    };
+    try {
+      if (!el || typeof el.closest !== 'function') return out;
+      const article = el.closest('article[data-testid="tweet"]');
+      if (!article) return out;
+      out.isX = true;
+      const quoteBox = el.closest('[data-testid="quoteTweet"], [role="link"]');
+      const isInQuote = !!(quoteBox && article.contains(quoteBox) && quoteBox !== article && quoteBox.querySelector && quoteBox.querySelector('[data-testid="tweetText"]'));
+      out.isQuote = isInQuote;
+      const scope = isInQuote ? quoteBox : article;
+      let statusLink = null;
+      if (typeof scope.querySelector === 'function') {
+        statusLink = scope.querySelector('a[href*="/status/"] time')
+          ? scope.querySelector('a[href*="/status/"] time').closest('a')
+          : scope.querySelector('a[href*="/status/"]');
+      }
+      if (!statusLink && scope !== article && typeof article.querySelector === 'function') {
+        statusLink = article.querySelector('a[href*="/status/"]');
+      }
+      if (statusLink) {
+        const href = String(statusLink.getAttribute('href') || statusLink.href || '');
+        if (href) {
+          try {
+            const fullUrl = new URL(href, 'https://x.com').href;
+            out.url = fullUrl;
+            const m = fullUrl.match(/https?:\/\/(?:x|twitter)\.com\/([A-Za-z0-9_]+)\/status\/\d+/i);
+            if (m && m[1]) out.handle = '@' + m[1];
+          } catch (_) {}
+        }
+      }
+      if (!out.handle && typeof scope.querySelector === 'function') {
+        const userEl = scope.querySelector('[data-testid="User-Name"]');
+        if (userEl) {
+          const hm = String(userEl.textContent || '').match(/@[A-Za-z0-9_]+/);
+          if (hm) out.handle = hm[0];
+        }
+      }
+      if (out.handle) {
+        out.title = 'X ' + out.handle + (isInQuote ? '（引用）' : '');
+      }
+    } catch (_) {}
+    return out;
+  }
+
   const GLOBAL_NOISE_SEL = [
     '[data-jpt-bilingual]',
+    '[data-jpt-x-btn]',
     '[data-jpt]',
     'div[data-rv]',
     'aside',
@@ -223,7 +289,7 @@
           if (n.nodeType !== 1) return;
           const tag = String(n.tagName || n.tag || '').toUpperCase();
           if (tag === 'RT' || tag === 'RP' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') return;
-          if (typeof n.getAttribute === 'function' && n.getAttribute('data-jpt-bilingual') === '1') return;
+          if (typeof n.getAttribute === 'function' && (n.getAttribute('data-jpt-bilingual') === '1' || n.getAttribute('data-jpt-x-btn') === '1')) return;
           const ch = n.childNodes || n.children || [];
           if (!ch.length && n.textContent) {
             out += String(n.textContent);
@@ -388,7 +454,9 @@
 
     let rawList = [];
     try {
-      const sel = includeHeadings ? NEWS_PARA_SEL : 'p, li, dd, td, blockquote, figcaption';
+      const sel = (rule && rule.paraSelector)
+        ? rule.paraSelector
+        : (includeHeadings ? NEWS_PARA_SEL : 'p, li, dd, td, blockquote, figcaption');
       rawList = Array.prototype.slice.call(root.querySelectorAll(sel));
     } catch (_) { rawList = []; }
     const rawSet = new Set(rawList);
@@ -532,6 +600,7 @@
           node.getAttribute('data-jpt-ruby') === '1' ||
           node.getAttribute('data-jpt-vocab') === '1' ||
           node.getAttribute('data-jpt-bilingual') === '1' ||
+          node.getAttribute('data-jpt-x-btn') === '1' ||
           node.getAttribute('data-jpt') === '1'
         ) {
           return true;
@@ -545,12 +614,13 @@
         node.classList.contains('jpt-ruby') ||
         node.classList.contains('jpt-vocab-glow') ||
         node.classList.contains('jp-gram') ||
-        node.classList.contains('jpt-bilingual-block')
+        node.classList.contains('jpt-bilingual-block') ||
+        node.classList.contains('jpt-x-trans-btn')
       )) {
         return true;
       }
       if (typeof node.closest === 'function') {
-        if (node.closest('[data-jpt-ruby="1"], [data-jpt-vocab="1"], .jp-gram, [data-jpt-bilingual="1"], [data-jpt="1"]')) {
+        if (node.closest('[data-jpt-ruby="1"], [data-jpt-vocab="1"], .jp-gram, [data-jpt-bilingual="1"], [data-jpt-x-btn="1"], [data-jpt="1"]')) {
           return true;
         }
       }
@@ -572,6 +642,7 @@
   function createSafeArticleObserver(rootEl, onNewParagraphs, options) {
     const opts = (options && typeof options === 'object') ? options : {};
     const MO = opts.MutationObserver || (typeof MutationObserver === 'function' ? MutationObserver : null);
+    const paraSelector = String(opts.paraSelector || NEWS_PARA_SEL);
     let localMutatingSelf = false;
     let observer = null;
     let idleTimer = null;
@@ -601,9 +672,10 @@
       for (let i = 0; i < roots.length; i++) {
         const r = roots[i];
         if (!r || isPluginOwnedNode(r)) continue;
+        if (r.isConnected === false) continue;
         if (typeof r.matches === 'function') {
           try {
-            if (r.matches(NEWS_PARA_SEL) && !seen.has(r)) {
+            if (r.matches(paraSelector) && !seen.has(r)) {
               seen.add(r);
               fresh.push(r);
             }
@@ -611,7 +683,7 @@
         }
         if (typeof r.querySelectorAll === 'function') {
           try {
-            const sub = r.querySelectorAll(NEWS_PARA_SEL);
+            const sub = r.querySelectorAll(paraSelector);
             for (let k = 0; k < sub.length; k++) {
               if (!seen.has(sub[k]) && !isPluginOwnedNode(sub[k])) {
                 seen.add(sub[k]);
@@ -692,16 +764,43 @@
     }
   }
 
-  // —— 4. 「対」整页双语段落对照控制器（横排段下块 / 竖排 vertical-rl 段左列自适应）——
+  // —— 4. 「対」整页双语段落对照控制器（横排段下块 / 竖排 vertical-rl 段左列自适应 + X 主题亮度自适应）——
   const BILINGUAL_STYLE_ID = 'jpt-bilingual-style';
   const BILINGUAL_CSS = [
-    '.jpt-bilingual-block { display: block; margin: 6px 0 12px; padding: 6px 11px; border-left: 3px solid #6366f1; background: rgba(99, 102, 241, 0.06); color: #334155; font-size: 0.92em; line-height: 1.6; border-radius: 0 6px 6px 0; font-weight: 400; }',
+    '.jpt-bilingual-block { display: block; margin: 6px 0 12px; padding: 6px 11px; border-left: 3px solid #6366f1; background: rgba(99, 102, 241, 0.06); color: #334155; font-size: 0.92em; line-height: 1.6; border-radius: 0 6px 6px 0; font-weight: 400; white-space: pre-wrap; word-break: break-word; }',
     '.jpt-bilingual-block.jpt-bilingual-vertical { writing-mode: vertical-rl; border-left: none; border-top: 3px solid #6366f1; border-radius: 0 0 6px 6px; margin: 0 10px 0 6px; padding: 8px 6px; display: inline-block; vertical-align: top; }',
     '.jpt-bilingual-block.jpt-bilingual-loading { opacity: 0.65; font-style: italic; }',
+    '.jpt-bilingual-block[data-jpt-theme="dark"] { background: rgba(129, 140, 248, 0.14); color: #e2e8f0; border-color: #818cf8; }',
+    '.jpt-bilingual-block[data-jpt-theme="light"] { background: rgba(99, 102, 241, 0.06); color: #334155; border-color: #6366f1; }',
+    '.jpt-x-trans-btn { display: inline-flex; align-items: center; gap: 3px; margin: 4px 0 2px; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; line-height: 1.6; font-weight: 500; cursor: pointer; user-select: none; border: 1px solid rgba(99, 102, 241, 0.28); background: rgba(99, 102, 241, 0.07); color: #4f46e5; transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease; }',
+    '.jpt-x-trans-btn:hover { background: rgba(99, 102, 241, 0.16); border-color: #6366f1; }',
+    '.jpt-x-trans-btn.is-active { background: #4f46e5; border-color: #4f46e5; color: #ffffff; }',
+    '.jpt-x-trans-btn[data-jpt-theme="dark"] { border-color: rgba(129, 140, 248, 0.36); background: rgba(129, 140, 248, 0.12); color: #a5b4fc; }',
+    '.jpt-x-trans-btn[data-jpt-theme="dark"]:hover { background: rgba(129, 140, 248, 0.24); border-color: #818cf8; }',
+    '.jpt-x-trans-btn[data-jpt-theme="dark"].is-active { background: #6366f1; border-color: #818cf8; color: #ffffff; }',
     '@media (prefers-color-scheme: dark) {',
-    '  .jpt-bilingual-block { background: rgba(99, 102, 241, 0.14); color: #cbd5e1; border-color: #818cf8; }',
+    '  .jpt-bilingual-block:not([data-jpt-theme="light"]) { background: rgba(99, 102, 241, 0.14); color: #cbd5e1; border-color: #818cf8; }',
     '}',
   ].join('\n');
+
+  // 页面真实背景亮度检测（适配 X 的 Light / Dim #15202b / Lights Out #000 独立主题，不受系统暗色单一限制）
+  function detectDarkPageSurface(doc) {
+    try {
+      const d = doc || (typeof document !== 'undefined' ? document : null);
+      if (!d || typeof getComputedStyle !== 'function') return null;
+      const targets = [d.body, d.documentElement].filter(Boolean);
+      for (let i = 0; i < targets.length; i++) {
+        const bg = String((getComputedStyle(targets[i]) || {}).backgroundColor || '');
+        const m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+        if (!m) continue;
+        const alpha = m[4] != null ? parseFloat(m[4]) : 1;
+        if (alpha === 0) continue;
+        const lum = 0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]);
+        return lum < 140;
+      }
+    } catch (_) {}
+    return null;
+  }
 
   function detectVerticalForElement(el, customDetector) {
     if (typeof customDetector === 'function') {
@@ -749,6 +848,9 @@
     div.setAttribute('data-jpt-bilingual', '1');
     if (isVertical) div.setAttribute('data-jpt-bilingual-mode', 'vertical');
     else div.setAttribute('data-jpt-bilingual-mode', 'horizontal');
+    const isDark = detectDarkPageSurface(d);
+    if (isDark === true) div.setAttribute('data-jpt-theme', 'dark');
+    else if (isDark === false) div.setAttribute('data-jpt-theme', 'light');
     div.textContent = String(translatedText || '');
     return div;
   }
@@ -767,12 +869,30 @@
   function createBilingualController(options) {
     const opts = (options && typeof options === 'object') ? options : {};
     const cache = new Map();
+    const CACHE_MAX = 800;
     let active = false;
     let gen = 0;
     let scheduler = null;
     let articleMo = null;
     const insertedBlocks = [];
     const blockByPara = new WeakMap();
+
+    function cachePut(src, zh) {
+      if (!src || !zh) return;
+      if (cache.has(src)) cache.delete(src);
+      else if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
+      cache.set(src, zh);
+    }
+
+    function pruneDetachedBlocks() {
+      if (insertedBlocks.length < 100) return;
+      let w = 0;
+      for (let i = 0; i < insertedBlocks.length; i++) {
+        const b = insertedBlocks[i];
+        if (b && b.isConnected !== false) insertedBlocks[w++] = b;
+      }
+      insertedBlocks.length = w;
+    }
 
     async function defaultTranslate(text) {
       if (typeof opts.translateText === 'function') {
@@ -785,40 +905,142 @@
       return '';
     }
 
-    async function translateOneParagraph(el, curGen, doc) {
-      if (!active || curGen !== gen || !el || blockByPara.has(el)) return false;
-      const text = extractCleanParagraphText(el);
-      if (!text || text.length < 4 || !looksJapanese(text)) return false;
-      const isV = detectVerticalForElement(el, opts.isVerticalWritingMode);
+    // 批量翻译：优先走 SW BATCH_TRANSLATE_SENTENCES（1 次免费批请求），缺席或失败平滑回退逐段 TRANSLATE_SENTENCE
+    async function batchTranslateTexts(texts) {
+      const out = new Map();
+      const missing = [];
+      for (let i = 0; i < texts.length; i++) {
+        const t = texts[i];
+        if (!t) continue;
+        if (cache.has(t)) {
+          out.set(t, cache.get(t));
+        } else if (missing.indexOf(t) < 0) {
+          missing.push(t);
+        }
+      }
+      if (!missing.length) return out;
+      if (typeof opts.translateText !== 'function' && missing.length > 1 &&
+          global && global.chrome && global.chrome.runtime && typeof global.chrome.runtime.sendMessage === 'function') {
+        try {
+          const res = await global.chrome.runtime.sendMessage({
+            type: 'BATCH_TRANSLATE_SENTENCES',
+            texts: missing,
+          });
+          if (res && res.ok && Array.isArray(res.results)) {
+            for (let i = 0; i < res.results.length; i++) {
+              const r = res.results[i];
+              const src = (r && r.text) ? String(r.text) : missing[i];
+              const zh = (r && r.zh) ? String(r.zh).trim() : '';
+              if (src && zh) {
+                cachePut(src, zh);
+                out.set(src, zh);
+              }
+            }
+            if (out.size >= texts.length) return out;
+          }
+        } catch (_) {}
+      }
+      const stillMissing = missing.filter(function (t) { return !out.has(t); });
+      if (stillMissing.length) {
+        await Promise.all(stillMissing.map(async function (t) {
+          try {
+            const zh = String((await defaultTranslate(t)) || '').trim();
+            if (zh) {
+              cachePut(t, zh);
+              out.set(t, zh);
+            }
+          } catch (_) {}
+        }));
+      }
+      return out;
+    }
 
+    async function translateBatchElements(batch, curGen, doc) {
+      if (!active || curGen !== gen || !Array.isArray(batch) || !batch.length) return;
+      pruneDetachedBlocks();
+      const jobs = [];
+      for (let i = 0; i < batch.length; i++) {
+        const el = batch[i];
+        if (!el || el.isConnected === false) continue;
+        const existing = blockByPara.get(el);
+        if (existing && existing.isConnected !== false) continue;
+        const text = extractCleanParagraphText(el);
+        if (!text || text.length < 4 || !looksJapanese(text)) continue;
+        const isV = detectVerticalForElement(el, opts.isVerticalWritingMode);
+        const cachedZh = cache.get(text) || '';
+        let block = null;
+        runWithGlobalSelfMutation(function () {
+          block = insertBilingualAfterParagraph(doc, el, cachedZh || '翻译中…', isV, !cachedZh);
+          blockByPara.set(el, block);
+          insertedBlocks.push(block);
+        }, articleMo);
+        if (!cachedZh && block) {
+          jobs.push({ el: el, text: text, block: block });
+        }
+      }
+      if (!jobs.length) return;
+      const texts = jobs.map(function (j) { return j.text; });
+      const zhMap = await batchTranslateTexts(texts);
+      if (!active || curGen !== gen) return;
+      runWithGlobalSelfMutation(function () {
+        for (let i = 0; i < jobs.length; i++) {
+          const j = jobs[i];
+          const zh = zhMap.get(j.text) || '';
+          if (!j.block) continue;
+          if (zh) {
+            j.block.classList.remove('jpt-bilingual-loading');
+            j.block.textContent = zh;
+          } else {
+            if (j.block.remove) j.block.remove();
+            else if (j.block.parentNode && j.block.parentNode.removeChild) j.block.parentNode.removeChild(j.block);
+            blockByPara.delete(j.el);
+          }
+        }
+      }, articleMo);
+    }
+
+    // 单段/单推文独立开关翻译（供 X 每条推文行内「訳」按钮复用共享 LRU 缓存）
+    async function toggleElementTranslation(el, docOverride) {
+      const d = docOverride || opts.document || (typeof document !== 'undefined' ? document : null);
+      if (!d || !el) return false;
+      ensureBilingualStyle(d);
+      const existing = blockByPara.get(el);
+      if (existing && existing.isConnected !== false) {
+        runWithGlobalSelfMutation(function () {
+          if (typeof existing.remove === 'function') existing.remove();
+          else if (existing.parentNode && existing.parentNode.removeChild) existing.parentNode.removeChild(existing);
+          blockByPara.delete(el);
+        }, articleMo);
+        return false;
+      }
+      const text = extractCleanParagraphText(el);
+      if (!text || text.length < 2 || !looksJapanese(text)) return false;
+      const isV = detectVerticalForElement(el, opts.isVerticalWritingMode);
+      const cachedZh = cache.get(text) || '';
       let block = null;
       runWithGlobalSelfMutation(function () {
-        block = insertBilingualAfterParagraph(doc, el, '翻译中…', isV, true);
+        block = insertBilingualAfterParagraph(d, el, cachedZh || '翻译中…', isV, !cachedZh);
         blockByPara.set(el, block);
         insertedBlocks.push(block);
       }, articleMo);
-
-      let zh = cache.get(text) || '';
-      if (!zh) {
-        try {
-          zh = String((await defaultTranslate(text)) || '').trim();
-          if (zh) {
-            if (cache.size >= 400) cache.delete(cache.keys().next().value);
-            cache.set(text, zh);
-          }
-        } catch (_) {
-          zh = '';
-        }
+      pruneDetachedBlocks();
+      if (cachedZh) return true;
+      let zh = '';
+      try {
+        zh = String((await defaultTranslate(text)) || '').trim();
+        if (zh) cachePut(text, zh);
+      } catch (_) {
+        zh = '';
       }
-      if (!active || curGen !== gen) return false;
       runWithGlobalSelfMutation(function () {
         if (!block) return;
         if (zh) {
           block.classList.remove('jpt-bilingual-loading');
           block.textContent = zh;
         } else {
-          if (block.remove) block.remove();
+          if (typeof block.remove === 'function') block.remove();
           else if (block.parentNode && block.parentNode.removeChild) block.parentNode.removeChild(block);
+          blockByPara.delete(el);
         }
       }, articleMo);
       return !!zh;
@@ -833,26 +1055,25 @@
       const curGen = ++gen;
       ensureBilingualStyle(d);
 
-      const items = extractArticleElements(d, u, { includeHeadings: true, minLen: 5, maxLen: 1500 });
+      const rule = matchNewsSiteRule(u, d);
+      const items = extractArticleElements(d, u, { includeHeadings: true, minLen: rule && rule.isX ? 4 : 5, maxLen: 1500 });
       const els = items.map(function (it) { return it.el; });
 
       scheduler = createViewportStreamScheduler(async function (batch) {
-        await Promise.all(batch.map(function (el) {
-          return translateOneParagraph(el, curGen, d);
-        }));
-      }, { rootMargin: '600px 0px', batchSize: 4, concurrency: 2 });
+        await translateBatchElements(batch, curGen, d);
+      }, { rootMargin: '600px 0px', batchSize: rule && rule.isX ? 8 : 6, concurrency: 2 });
 
       scheduler.observeAll(els);
 
-      const root = findBestContainerByDensity(d, matchNewsSiteRule(u, d));
+      const root = findBestContainerByDensity(d, rule);
       if (root) {
         articleMo = createSafeArticleObserver(root, function (freshEls) {
           if (!active || curGen !== gen || !scheduler) return;
           const valid = freshEls.filter(function (el) {
-            return el && !isNoiseElement(el, null, root) && looksJapanese(extractCleanParagraphText(el));
+            return el && !isNoiseElement(el, rule, root) && looksJapanese(extractCleanParagraphText(el));
           });
           if (valid.length) scheduler.observeAll(valid);
-        });
+        }, { paraSelector: (rule && rule.paraSelector) || NEWS_PARA_SEL });
       }
       return { ok: true, count: els.length };
     }
@@ -904,6 +1125,138 @@
       start: start,
       stop: stop,
       toggle: toggle,
+      toggleElement: toggleElementTranslation,
+      isActive: function () { return active; },
+      getCacheSize: function () { return cache.size; },
+    };
+  }
+
+  // —— 4b. X (x.com / twitter.com) 每条日文推文行内轻量「訳」控制器 ——
+  // 为虚拟化时间线上的每条日文推文/引用推/回复注入不打扰、自适应 Light/Dim/LightsOut 主题的「訳」微按钮；
+  // 点击原地展开/收起双语译文（复用 bilingualCtrl LRU 缓存，且彻底 stopPropagation 防误点跳转推文详情页）。
+  function createXTweetInlineController(bilingualCtrl, options) {
+    const opts = (options && typeof options === 'object') ? options : {};
+    let active = false;
+    let mo = null;
+    const btnByTweet = new WeakMap();
+    const btns = [];
+
+    function pruneBtns() {
+      if (btns.length < 100) return;
+      let w = 0;
+      for (let i = 0; i < btns.length; i++) {
+        if (btns[i] && btns[i].isConnected !== false) btns[w++] = btns[i];
+      }
+      btns.length = w;
+    }
+
+    function decorateTweetEl(el, doc) {
+      if (!active || !el || el.isConnected === false) return false;
+      const prevBtn = btnByTweet.get(el);
+      if (prevBtn && prevBtn.isConnected !== false) return false;
+      const text = extractCleanParagraphText(el);
+      if (!text || text.length < 4 || !looksJapanese(text)) return false;
+      const isDark = detectDarkPageSurface(doc);
+      let btn = null;
+      runWithGlobalSelfMutation(function () {
+        btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.className = 'jpt-x-trans-btn';
+        btn.setAttribute('data-jpt-x-btn', '1');
+        if (isDark === true) btn.setAttribute('data-jpt-theme', 'dark');
+        else if (isDark === false) btn.setAttribute('data-jpt-theme', 'light');
+        btn.textContent = '訳';
+        btn.title = '一键展开/收起本条推文中文译文（免费）';
+        const stopEvt = function (e) {
+          if (e) {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          }
+        };
+        btn.addEventListener('mousedown', stopEvt, true);
+        btn.addEventListener('pointerdown', stopEvt, true);
+        btn.addEventListener('click', function (e) {
+          stopEvt(e);
+          if (!bilingualCtrl || typeof bilingualCtrl.toggleElement !== 'function') return;
+          if (btn.dataset && btn.dataset.busy === '1') return;
+          if (btn.dataset) btn.dataset.busy = '1';
+          Promise.resolve(bilingualCtrl.toggleElement(el, doc))
+            .then(function (shown) {
+              btn.classList.toggle('is-active', !!shown);
+              btn.textContent = shown ? '訳 ✓' : '訳';
+            })
+            .catch(function () {})
+            .then(function () {
+              if (btn.dataset) btn.dataset.busy = '0';
+            });
+        });
+        const parent = el.parentNode;
+        if (parent && typeof parent.insertBefore === 'function') {
+          parent.insertBefore(btn, el.nextSibling || null);
+        }
+        btnByTweet.set(el, btn);
+        btns.push(btn);
+      }, mo);
+      pruneBtns();
+      return !!btn;
+    }
+
+    function start(docOverride, urlOverride) {
+      const d = docOverride || opts.document || (typeof document !== 'undefined' ? document : null);
+      const u = urlOverride || opts.url || (typeof location !== 'undefined' ? location.href : '');
+      if (!d || !isXSite(u)) return { ok: false, count: 0 };
+      stop(d);
+      active = true;
+      ensureBilingualStyle(d);
+      const rule = matchNewsSiteRule(u, d);
+      const items = extractArticleElements(d, u, { includeHeadings: false, minLen: 4, maxLen: 1500 });
+      let count = 0;
+      for (let i = 0; i < items.length; i++) {
+        if (decorateTweetEl(items[i].el, d)) count++;
+      }
+      const root = findBestContainerByDensity(d, rule) || d.body;
+      if (root) {
+        mo = createSafeArticleObserver(root, function (freshEls) {
+          if (!active) return;
+          for (let i = 0; i < freshEls.length; i++) {
+            const el = freshEls[i];
+            if (el && !isNoiseElement(el, rule, root)) decorateTweetEl(el, d);
+          }
+        }, { paraSelector: (rule && rule.paraSelector) || '[data-testid="tweetText"]' });
+      }
+      return { ok: true, count: count };
+    }
+
+    function stop(docOverride) {
+      active = false;
+      if (mo) {
+        mo.disconnect();
+        mo = null;
+      }
+      const d = docOverride || opts.document || (typeof document !== 'undefined' ? document : null);
+      runWithGlobalSelfMutation(function () {
+        for (let i = 0; i < btns.length; i++) {
+          const b = btns[i];
+          if (b && typeof b.remove === 'function') {
+            try { b.remove(); } catch (_) {}
+          }
+        }
+        btns.length = 0;
+        if (d && typeof d.querySelectorAll === 'function') {
+          try {
+            const left = d.querySelectorAll('[data-jpt-x-btn="1"]');
+            for (let k = 0; k < left.length; k++) {
+              if (typeof left[k].remove === 'function') left[k].remove();
+            }
+          } catch (_) {}
+        }
+      }, null);
+      return true;
+    }
+
+    return {
+      start: start,
+      stop: stop,
       isActive: function () { return active; },
     };
   }
@@ -997,9 +1350,12 @@
   }
 
   const NEWS_KIT = {
-    version: '1.8.0',
+    version: '2.0.0',
     NEWS_PARA_SEL: NEWS_PARA_SEL,
     NEWS_SITE_RULES: NEWS_SITE_RULES,
+    isXSite: isXSite,
+    extractXTweetContext: extractXTweetContext,
+    detectDarkPageSurface: detectDarkPageSurface,
     matchNewsSiteRule: matchNewsSiteRule,
     detectNewsSite: matchNewsSiteRule,
     hasNativeRuby: hasNativeRuby,
@@ -1015,6 +1371,7 @@
     createBilingualBlockElement: createBilingualBlockElement,
     insertBilingualAfterParagraph: insertBilingualAfterParagraph,
     createBilingualController: createBilingualController,
+    createXTweetInlineController: createXTweetInlineController,
     kataToHira: kataToHira,
     splitOkuriganaSegments: splitOkuriganaSegments,
     splitKanaMorae: splitKanaMorae,

@@ -2,13 +2,24 @@
 // streak/热力图/掌握分布统计、FSRS 可提取性展示。
 // 被 sidepanel.js（ESM）与 node test/test-study.mjs 共用；不依赖 chrome API。
 
-// —— 莫拉切分（与 content.js MORA_TAIL 一致：小假名/促音/长音并入前一莫拉）——
+// —— 莫拉切分（与历史口径 MORA_TAIL 一致：保留兼容 test-study.mjs）——
 const MORA_TAIL = /[\u3041\u3043\u3045\u3047\u3049\u3083\u3085\u3087\u308E\u3063\u30A1\u30A3\u30A5\u30A7\u30A9\u30E3\u30E5\u30E7\u30EE\u30C3\u30F5\u30F6\u30FC]/;
+// 东京音调精确莫拉切分：仅拗音/小元音并入前一莫拉，促音（っ/ッ）与长音（ー）各自独立占 1 拍
+const PITCH_MORA_TAIL = /[\u3041\u3043\u3045\u3047\u3049\u3083\u3085\u3087\u308E\u30A1\u30A3\u30A5\u30A7\u30A9\u30E3\u30E5\u30E7\u30EE\u30F5\u30F6]/;
 
 export function morae(kana) {
   const out = [];
   for (const ch of String(kana || '')) {
     if (out.length && MORA_TAIL.test(ch)) out[out.length - 1] += ch;
+    else out.push(ch);
+  }
+  return out;
+}
+
+export function pitchMorae(kana) {
+  const out = [];
+  for (const ch of String(kana || '')) {
+    if (out.length && PITCH_MORA_TAIL.test(ch)) out[out.length - 1] += ch;
     else out.push(ch);
   }
   return out;
@@ -24,14 +35,14 @@ export function pitchKernel(label) {
 }
 
 // 音调 → 每莫拉高低标记数组；核位置越界返回 null
-// 平板=低起高续；核 n=第 n 莫拉后降（低高…高低…）
+// 东京标准规则：平板(0)=低起高续(i>0)；頭高(1)=首拍高其余低(i===0)；中高/尾高(k≥2)=首拍低、第2..k拍高、k后降(i>0 && i<k)
 export function pitchPattern(kana, label) {
   const k = pitchKernel(label);
   if (k == null || !kana) return null;
-  const ms = morae(kana);
+  const ms = pitchMorae(kana);
   if (!ms.length || k > ms.length) return null;
   return ms.map(function (_, i) {
-    return k === 0 ? i > 0 : i < k;
+    return k === 0 ? i > 0 : (k === 1 ? i === 0 : (i > 0 && i < k));
   });
 }
 
@@ -133,10 +144,42 @@ export function buildTodayQueue(list, opts) {
   const pool = tag
     ? list.filter(function (x) { return vocabTags(x).indexOf(tag) >= 0; })
     : list;
+  // v2.0：FSRS 强化队列（jpFsrsRemediationQueue）优先提权映射
+  const remScore = new Map();
+  const remList = Array.isArray(o.remediationWords) ? o.remediationWords : [];
+  for (let i = 0; i < remList.length; i++) {
+    const raw = remList[i];
+    const w = typeof raw === 'string' ? raw.trim() : String((raw && raw.word) || '').trim();
+    if (!w) continue;
+    const sc = (raw && typeof raw === 'object' && Number.isFinite(Number(raw.score)))
+      ? Number(raw.score)
+      : (100 - Math.min(i, 99));
+    if (!remScore.has(w) || sc > remScore.get(w)) remScore.set(w, sc);
+  }
   const due = pool
     .filter(function (x) { return isDueForReview(x, now); })
-    .sort(function (a, b) { return (a.dueAt || 0) - (b.dueAt || 0); });
-  const dueCapped = dailyRevMax ? due.slice(0, dailyRevMax) : due;
+    .sort(function (a, b) {
+      if (remScore.size) {
+        const sa = remScore.has(String(a.word || '')) ? remScore.get(String(a.word || '')) : -1;
+        const sb = remScore.has(String(b.word || '')) ? remScore.get(String(b.word || '')) : -1;
+        if (sa !== sb) return sb - sa;
+      }
+      return (a.dueAt || 0) - (b.dueAt || 0);
+    });
+  // 可选：把强化队列中尚未到期的在学词前置纳入今日复习（最多 5 词，且不污染未传 remediationWords 的回归口径）
+  let extraRem = [];
+  if (o.includeRemediation && remScore.size) {
+    const dueIds = new Set(due.map(function (x) { return x.id; }));
+    extraRem = pool
+      .filter(function (x) {
+        return !x.graduated && x.type !== 'sentence' && (x.reviews || 0) > 0 &&
+          !dueIds.has(x.id) && remScore.has(String(x.word || ''));
+      })
+      .sort(function (a, b) { return (remScore.get(String(b.word || '')) || 0) - (remScore.get(String(a.word || '')) || 0); })
+      .slice(0, 5);
+  }
+  const dueAll = extraRem.length ? extraRem.concat(due) : due;
+  const dueCapped = dailyRevMax ? dueAll.slice(0, dailyRevMax) : dueAll;
   const newsQuota = Math.max(0, dailyNew - (Number(o.doneNew) || 0));
   // 优先词序表：命中者按给定顺序排前，其余按收藏时间
   const rank = new Map();
@@ -238,6 +281,75 @@ export function retrievability(item, now) {
   if (!item || !item.s || !item.lastReviewAt) return null;
   const tDays = Math.max(0, (now - item.lastReviewAt) / DAY_MS);
   return Math.pow(1 + FSRS_FACTOR * (tDays / Math.max(item.s, 0.1)), -0.5);
+}
+
+// —— v2.0 FSRS-4.5 间隔预览纯函数（供 1/2/3/4 评分按钮实时展示下次复习间隔）——
+// 与 SW FSRS_W 同向量；新词（reviews===0）使用真实 FSRS-4.5 初值 S0(G)=w[G-1] / D0(G)，
+// Again（评分 1）走 10 分钟同日重学步长（<10m），同日二刷支持温和短期间隔区分。
+const FSRS_PREVIEW_W = [
+  0.4872, 1.4003, 3.7145, 13.8206, 5.1618, 1.2298, 0.8975, 0.031,
+  1.6474, 0.1367, 1.0461, 2.1072, 0.0793, 0.3246, 1.587, 0.2272, 2.8755,
+];
+
+export function formatFsrsInterval(days, minutes) {
+  if (minutes != null && minutes > 0 && (!days || days <= 0)) {
+    return minutes <= 10 ? '<10m' : Math.round(minutes) + 'm';
+  }
+  const d = Math.max(1, Math.round(Number(days) || 1));
+  if (d < 30) return d + 'd';
+  if (d < 365) return (d / 30).toFixed(d < 60 ? 1 : 0).replace(/\.0$/, '') + 'mo';
+  return (d / 365).toFixed(1).replace(/\.0$/, '') + 'y';
+}
+
+export function previewFsrsIntervals(item, now, retentionScalar) {
+  const ts = Number(now) > 0 ? Number(now) : Date.now();
+  const scRaw = Number(retentionScalar);
+  const scalar = Number.isFinite(scRaw) && scRaw > 0 ? Math.min(3, Math.max(0.3, scRaw)) : 1;
+  const w = FSRS_PREVIEW_W;
+  const isFirst = !item || !(Number(item.reviews) > 0) || !(Number(item.s) > 0);
+  const toDays = (sVal) => Math.min(Math.max(Math.round(sVal * (Math.pow(0.9, -2) - 1) / FSRS_FACTOR), 1), 365);
+
+  const calc = (rating) => {
+    if (rating === 1) {
+      const sAgain = isFirst ? w[0] : Math.max(0.3, Math.min(3650,
+        w[11] * Math.pow(Math.min(10, Math.max(1, Number(item.d) || 5)), -w[12]) *
+        (Math.pow(Math.max(Number(item.s) || 0.6, 0.1) + 1, w[13]) - 1) *
+        Math.exp(w[14] * (1 - Math.pow(1 + FSRS_FACTOR * (Math.max(0, (ts - (Number(item.lastReviewAt) || ts)) / DAY_MS) / Math.max(Number(item.s) || 0.6, 0.1)), -0.5)))
+      ));
+      return { s: sAgain, days: 0, minutes: 10, label: '<10m' };
+    }
+    if (isFirst) {
+      const s0 = Math.min(Math.max(w[rating - 1] * scalar, 0.3), 3650);
+      const days = toDays(s0);
+      return { s: s0, days, minutes: 0, label: formatFsrsInterval(days, 0) };
+    }
+    const curS = Math.max(Number(item.s) || 0.6, 0.1);
+    const curD = Math.min(10, Math.max(1, Number(item.d) || 5));
+    const tDays = item.lastReviewAt ? Math.max(0, (ts - Number(item.lastReviewAt)) / DAY_MS) : 0;
+    const R = Math.pow(1 + FSRS_FACTOR * (tDays / Math.max(curS * scalar, 0.1)), -0.5);
+    let nextS;
+    if (tDays < 0.04) {
+      // 同日重学/早刷：温和短期间隔区分，保证 Hard < Good < Easy
+      const stMult = rating === 2 ? 0.85 : rating === 4 ? 1.55 : 1.15;
+      nextS = Math.min(Math.max(curS * stMult * scalar, 0.3), 3650);
+    } else {
+      const inc = Math.exp(w[8]) * (11 - curD) * Math.pow(curS, -w[9]) *
+        (Math.exp(w[10] * (1 - R)) - 1) *
+        (rating === 2 ? w[15] : 1) * (rating === 4 ? w[16] : 1);
+      nextS = Math.min(Math.max(curS * (1 + inc) * scalar, 0.3), 3650);
+    }
+    let days = toDays(nextS);
+    return { s: nextS, days, minutes: 0, label: formatFsrsInterval(days, 0) };
+  };
+
+  const again = calc(1);
+  const hard = calc(2);
+  const good = calc(3);
+  const easy = calc(4);
+  // 保证单调可区分性（UI 语义：hard <= good < easy 当天不撞车）
+  if (good.days < hard.days) { good.days = hard.days; good.label = formatFsrsInterval(good.days, 0); }
+  if (easy.days <= good.days && good.days < 365) { easy.days = Math.min(365, good.days + 1); easy.label = formatFsrsInterval(easy.days, 0); }
+  return { again, hard, good, easy };
 }
 
 // ===== Round 14（v1.6.4）长难句句法剖析：纯算法、零外部依赖 =====

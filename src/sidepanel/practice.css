@@ -555,3 +555,19 @@
 @media (prefers-color-scheme: dark) {
   .practice-weak-mora-boost-tag { background: #252043; border-color: #3d3666; color: #b197fc; }
 }
+
+/* v2.0 选择题快捷键角标 */
+.prac-opt-k {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 6px;
+  border-radius: 4px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--sub);
+  vertical-align: middle;
+}

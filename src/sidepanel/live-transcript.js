@@ -1,4 +1,4 @@
-// 日语划词翻译 - v1.8.0（Round 30）：Side Panel「📺 实时字幕与精听台词本」控制器
+// 日语划词翻译 - v2.0.0（Round 30）：Side Panel「📺 实时字幕与精听台词本」控制器
 // 核心契约与职责：
 //   1. 连接 SW 长连接 Port `jp-live-transcript` 实时接收 `{ type: 'LIVE_CUE', cue }`；
 //   2. 底部流式预览行采用 `requestAnimationFrame` + 8fps（125ms）节流刷新；定稿行内存上限 1,000 句、
@@ -213,6 +213,8 @@ const state = {
   scrollLocked: false,
   missedCount: 0,
   activeTabId: null,
+  activeTabUrl: '',
+  activeTabTitle: '',
   asrActive: false,
   activeEngine: 'idle',
   asrBaseUrl: DEFAULT_ASR_BASE_URL,
@@ -228,6 +230,8 @@ const state = {
   shadowRefWave: null,
   visibleSodaSr: null,
   visibleSodaActive: false,
+  visibleSodaRestartCount: 0,
+  visibleSodaTimer: null,
   port: null,
 };
 
@@ -518,7 +522,24 @@ export function ingestLiveCue(rawCue) {
   schedulePartialRender('', rawCue.engine);
 
   const id = String(rawCue.id || ('cue-' + (rawCue.ts || Date.now()) + '-' + text.slice(0, 12)));
-  if (state.seenCueIds.has(id)) return false;
+  if (state.seenCueIds.has(id)) {
+    // 若同 id 二次到达且补齐了译文（如可见 SODA 经 SW 机翻回传），原地刷新译文不重复追加
+    const trNew = String(rawCue.translation || rawCue.zh || '').trim();
+    if (trNew) {
+      const existing = state.cues.find((c) => c && c.id === id);
+      if (existing && !existing.translation) {
+        existing.translation = trNew;
+        const rowEl = document.querySelector && document.querySelector('.lt-cue-row[data-cue-id="' + id.replace(/"/g, '\\"') + '"]');
+        if (rowEl && !rowEl.querySelector('.lt-cue-tr')) {
+          const trEl = document.createElement('div');
+          trEl.className = 'lt-cue-tr';
+          trEl.textContent = trNew;
+          rowEl.appendChild(trEl);
+        }
+      }
+    }
+    return false;
+  }
 
   // 近邻 1.5s 完全同文去重（防止 Port 与 runtime.onMessage 双通道重复投递）
   const lastCue = state.cues[state.cues.length - 1];
@@ -536,6 +557,8 @@ export function ingestLiveCue(rawCue) {
     tokens: Array.isArray(rawCue.tokens) ? rawCue.tokens : null,
     engine: String(rawCue.engine || ''),
     source: String(rawCue.source || 'live'),
+    sourceUrl: String(rawCue.sourceUrl || ''),
+    sourceTitle: String(rawCue.sourceTitle || ''),
     ts: nowTs,
     startSec: rawCue.startSec != null ? Number(rawCue.startSec) : (rawCue.videoTime != null ? Number(rawCue.videoTime) : null),
     endSec: rawCue.endSec != null ? Number(rawCue.endSec) : null,
@@ -634,19 +657,64 @@ function closeInlineWordCard() {
   recomputeFollowLock();
 }
 
+function detectSourceMeta(urlStr, fallbackSource) {
+  const u = String(urlStr || '');
+  if (/youtube\.com|youtu\.be/i.test(u)) return { tag: '#YouTube', sourceType: 'youtube' };
+  if (/twitch\.tv/i.test(u)) return { tag: '#Twitch', sourceType: 'twitch' };
+  if (/bilibili\.com/i.test(u)) return { tag: '#Bilibili', sourceType: 'bilibili' };
+  return { tag: '直播台词本', sourceType: String(fallbackSource || 'live') };
+}
+
+async function resolveActiveTabMeta() {
+  try {
+    if (typeof chrome !== 'undefined' && chrome && chrome.tabs && typeof chrome.tabs.query === 'function') {
+      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      const t = tabs && tabs[0];
+      if (t) {
+        if (t.id != null) state.activeTabId = t.id;
+        if (t.url) state.activeTabUrl = String(t.url);
+        if (t.title) state.activeTabTitle = String(t.title);
+      }
+    }
+  } catch (_) {}
+  return {
+    tabId: state.activeTabId,
+    url: state.activeTabUrl || '',
+    title: state.activeTabTitle || '',
+  };
+}
+
 async function saveSelectedWord() {
   const info = state.selectedWordInfo;
   if (!info || !info.word) return;
+  const tabMeta = await resolveActiveTabMeta();
+  const cue = info.cue || null;
+  const sourceUrl = (cue && cue.sourceUrl) || tabMeta.url || '';
+  const sourceTitle = (cue && cue.sourceTitle) || tabMeta.title || '直播台词本';
+  const plat = detectSourceMeta(sourceUrl, cue && cue.source);
+  const videoTime = (cue && cue.startSec != null && Number.isFinite(Number(cue.startSec)))
+    ? Math.floor(Number(cue.startSec))
+    : null;
+  const tags = Array.from(new Set([plat.tag, '直播台词本'].filter(Boolean)));
   const r = await sendSw({
     type: 'SAVE_WORD',
     entry: {
       word: info.word,
       kana: info.kana || '',
+      pitch: info.pitch || '',
+      jlpt: info.jlpt || '',
       pos: info.pos || '',
       meaning: info.meaning || '',
       sentence: info.sentence || '',
+      url: sourceUrl,
+      sourceUrl,
+      title: sourceTitle,
+      sourceTitle,
+      sourceType: plat.sourceType,
+      videoTime,
+      t: videoTime,
       type: 'word',
-      tags: ['直播台词本'],
+      tags,
     },
   });
   if (r && r.ok !== false) {
@@ -678,6 +746,8 @@ async function markSelectedWordKnown() {
 
 // —— 交互 ②：本场新难词一键 BATCH_SAVE_WORDS 批量入库 ——
 async function batchSaveHardSessionWords() {
+  const tabMeta = await resolveActiveTabMeta();
+  const plat = detectSourceMeta(tabMeta.url, 'sidepanel-transcript');
   const candsMap = new Map();
   for (const cue of state.cues) {
     if (!Array.isArray(cue.parsedTokens)) continue;
@@ -691,11 +761,16 @@ async function batchSaveHardSessionWords() {
           jlpt: tok.jlpt || '',
           meaning: '',
           contextSentence: cue.text,
+          sourceUrl: cue.sourceUrl || tabMeta.url || '',
+          sourceTitle: cue.sourceTitle || tabMeta.title || '直播台词本',
+          sourceType: plat.sourceType,
+          videoTime: (cue.startSec != null && Number.isFinite(Number(cue.startSec))) ? Math.floor(Number(cue.startSec)) : null,
         });
       }
     }
   }
-  const wordList = Array.from(candsMap.values()).slice(0, 60);
+  // 严格对齐 dict-core.js BATCH_SAVE_MAX_WORDS = 50 上限，避免静默截断或被拒
+  const wordList = Array.from(candsMap.values()).slice(0, 50);
   if (!wordList.length) {
     toastMsg('当前没有待入库的新难词');
     return;
@@ -1030,17 +1105,25 @@ async function mineCueToAnki(cue, btnEl) {
     const screenshotBase64 = screenshotDataUrl.replace(/^data:image\/[^;]+;base64,/i, '');
 
     // 同步通过 3MB WAV 通道落盘本地生词原声资产（若拿到真实 WAV）
+    const tabMeta = await resolveActiveTabMeta();
+    const mineUrl = cue.sourceUrl || tabMeta.url || '';
+    const mineTitle = cue.sourceTitle || tabMeta.title || '直播/视频沉浸制卡';
+    const minePlat = detectSourceMeta(mineUrl, cue.source);
+    const mineSec = (cue.startSec != null && Number.isFinite(Number(cue.startSec))) ? Math.floor(Number(cue.startSec)) : null;
     if (audioBase64 && targetWord) {
       await sendSw({
         type: 'ADD_VOCAB_WITH_AUDIO',
         entry: {
           word: targetWord,
           reading: targetReading,
+          pitch: targetPitch,
           meaning: targetMeaning,
           contextSentence: cue.text,
-          sourceTitle: '直播/视频沉浸制卡',
-          sourceType: 'live-mining',
-          tags: ['沉浸制卡', '直播台词本'],
+          sourceUrl: mineUrl,
+          sourceTitle: mineTitle,
+          sourceType: minePlat.sourceType,
+          videoTime: mineSec,
+          tags: Array.from(new Set([minePlat.tag, '沉浸制卡', '直播台词本'])),
         },
         audioWavBase64: audioBase64,
         durationMs: (wavRes && wavRes.durationMs) || cue.durationMs || 3500,
@@ -1119,9 +1202,15 @@ async function startVisibleHostSoda(inUserGesture = false) {
 
   stopVisibleHostSoda();
   state.visibleSodaActive = true;
+  state.visibleSodaRestartCount = 0;
   if (banner) banner.classList.add('hidden');
   updateEngineStatusUi({ active: true, activeEngine: 'browser-soda-visible' });
+  const statusEl = $('lt-status-line');
+  if (statusEl) {
+    statusEl.textContent = '🎤 已切换侧栏本地 SODA（监听麦克风/系统回环音频；如需静默捕获标签页音频请启动本机 MLX :8090）';
+  }
 
+  const MAX_VISIBLE_SODA_RESTARTS = 15;
   const launch = () => {
     if (!state.visibleSodaActive) return;
     try {
@@ -1134,6 +1223,7 @@ async function startVisibleHostSoda(inUserGesture = false) {
         try { sr.processLocally = true; } catch (_) {}
       }
       sr.onresult = (ev) => {
+        state.visibleSodaRestartCount = 0;
         const results = ev && ev.results ? ev.results : [];
         const idx0 = Number(ev && ev.resultIndex) || 0;
         for (let i = idx0; i < results.length; i++) {
@@ -1151,7 +1241,7 @@ async function startVisibleHostSoda(inUserGesture = false) {
           };
           ingestLiveCue(cue);
           if (r.isFinal) {
-            sendSw({ type: 'LIVE_CUE_INGEST', tabId: state.activeTabId, cue });
+            sendSw({ type: 'LIVE_CUE_INGEST', tabId: state.activeTabId, cue, translate: true });
           }
         }
       };
@@ -1160,12 +1250,23 @@ async function startVisibleHostSoda(inUserGesture = false) {
         if (code === 'not-allowed' || code === 'service-not-allowed') {
           state.visibleSodaActive = false;
           if (banner) banner.classList.remove('hidden');
+          toastMsg('⚠️ 侧栏本地 SODA 需要麦克风权限或系统音频回环，请授权或改用本机 MLX Whisper');
         }
       };
       sr.onend = () => {
-        if (state.visibleSodaActive) {
-          setTimeout(launch, 180);
+        if (!state.visibleSodaActive) return;
+        state.visibleSodaRestartCount += 1;
+        if (state.visibleSodaRestartCount > MAX_VISIBLE_SODA_RESTARTS) {
+          state.visibleSodaActive = false;
+          updateEngineStatusUi({ active: false, activeEngine: 'idle', fallbackReason: 'visible-soda-restart-cap' });
+          toastMsg('⚠️ 侧栏本地 SODA 连续无语音已自动休眠，点击「开启转写」可重新启动');
+          return;
         }
+        const delayMs = Math.min(4000, 200 * Math.pow(2, Math.min(5, state.visibleSodaRestartCount - 1)));
+        state.visibleSodaTimer = setTimeout(() => {
+          state.visibleSodaTimer = null;
+          launch();
+        }, delayMs);
       };
       sr.start();
     } catch (_) {
@@ -1180,6 +1281,11 @@ async function startVisibleHostSoda(inUserGesture = false) {
 
 function stopVisibleHostSoda() {
   state.visibleSodaActive = false;
+  state.visibleSodaRestartCount = 0;
+  if (state.visibleSodaTimer) {
+    clearTimeout(state.visibleSodaTimer);
+    state.visibleSodaTimer = null;
+  }
   if (state.visibleSodaSr) {
     try {
       state.visibleSodaSr.onend = null;
@@ -1248,6 +1354,21 @@ function connectTranscriptPort() {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'LIVE_CUE' && msg.cue) {
         ingestLiveCue(msg.cue);
+      } else if (msg.type === 'VOD_TRANSCRIPT' && Array.isArray(msg.cues)) {
+        if (msg.tabId != null) state.activeTabId = Number(msg.tabId);
+        if (msg.url) state.activeTabUrl = String(msg.url);
+        if (msg.title) state.activeTabTitle = String(msg.title);
+        // 装载 VOD 全量时间轴字幕（不需启动 ASR 即可搜索、生词高亮、单击跳转、40ms AB 循环）
+        state.cues = [];
+        state.seenCueIds.clear();
+        for (let i = 0; i < msg.cues.length; i++) {
+          if (msg.cues[i]) ingestLiveCue(msg.cues[i]);
+        }
+        renderCueWindow();
+        const statusEl = $('lt-status-line');
+        if (statusEl) {
+          statusEl.textContent = '🎬 已同步 VOD 台词本（' + state.cues.length + ' 句）· 单击时间戳跳转 / 🔁 AB 精听';
+        }
       } else if (msg.type === 'LIVE_HISTORY') {
         if (Array.isArray(msg.cues)) {
           for (let i = 0; i < msg.cues.length; i++) {
@@ -1462,7 +1583,7 @@ try {
 
 if (typeof globalThis !== 'undefined') {
   globalThis.__JP_LIVE_TRANSCRIPT__ = {
-    version: '1.8.0',
+    version: '2.0.0',
     MAX_MEMORY_CUES,
     MAX_DOM_CUES,
     PARTIAL_FPS_INTERVAL_MS,

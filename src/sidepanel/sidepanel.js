@@ -1,24 +1,22 @@
 // 日语划词翻译 - 生词本侧栏（今日学习队列 + 专业词条复习卡 + 统计 + 按来源分组列表 + 导出）
 // 数据全部经 SW 消息读写（GET_VOCAB / DELETE_WORD / REVIEW_GRADE / CARD_DETAIL…），不做本地副本
-import { toAnkiCsv, toAnkiTsvEnriched, toMarkdown, downloadText, stamp, ankiConnectPush } from '../lib/export.js';
+import { toAnkiCsv, toAnkiTsvEnriched, toMarkdown, downloadText, stamp, ankiConnectPush, formatSourceUrlWithTime } from '../lib/export.js';
 import {
-  morae, pitchKernel, buildTodayQueue, isNewItem, isDueForReview,
+  morae, pitchMorae, pitchKernel, buildTodayQueue, isNewItem, isDueForReview,
   statusOf, STATUS_META,
   todayKey, currentStreak, longestStreak, masteryBuckets, retrievability, heatmapDays,
-  collectTagStats, vocabTags, // 1.6.3 多标签：聚合统计 + 防御读取
-  dissectJapaneseSentence, analyzeArticleDifficulty, // 1.6.4 句法剖析 + 文章难度雷达
-  selectRadarBatchSaveCandidates, // v1.7.0 批量入库候选词预筛（Round20 分工C，冻结协议 §4.3）
-  formatSyntaxBadgeList, // 1.6.5 口语省略格标准化徽标（冻结协议 §2.3）
-  exportArticleVocabTable, // 1.6.6 本篇词表导出（CSV/Markdown，冻结协议 §2.2 契约6）
-  compareShadowingWaveforms, // 1.6.7 影子跟读双波形比对（冻结协议 §1 契约3）
-  // 1.6.8 跟读引擎升级与掌握率闭环 + 长难句从句树（Round18 分工C，冻结协议 §2.3 契约3~5）
+  previewFsrsIntervals,
+  collectTagStats, vocabTags,
+  dissectJapaneseSentence, analyzeArticleDifficulty,
+  selectRadarBatchSaveCandidates,
+  formatSyntaxBadgeList,
+  exportArticleVocabTable,
+  compareShadowingWaveforms,
   createShadowingAudioCapture,
   computeShadowingMasteryStats,
   buildSentenceClauseTree,
-  // v1.7.3 从句树矢量 SVG 导出（Round23 分工C，冻结协议 §2.3 Track C 契约1/2）
   computeSyntaxTreeSvgDimensions,
   exportSyntaxTreeSvgMarkup,
-  // v1.6.9 统一从句边界扫描内核（Round19 分工C，冻结协议 §2.3 契约7；E2E 直调挂载用）
   scanProtectedClauseBoundaries,
 } from '../lib/study.js';
 import { romajiToHira, isRomajiQuery } from '../lib/romaji.js';
@@ -42,7 +40,14 @@ let flipped = false;
 //（reviews 等累计字段可能比撤销前多 1，属可接受口径损失）。上限 20 条，退出/开新会话清空。
 let undoStack = [];
 let pendingNext = false; // 答"忘了"后的停留态：空格再进入下一张
-let revDir = 'fw';       // 卡面方向：fw=看日文想中文（默认），rev=看中文想日文，ctx=看挖空原句回忆词（1.5.1）
+let pendingRelearnItem = null; // v2.0 Anki 式本轮内重学：答"忘了"推进时在 3-4 张后插回队列
+let relearnCounts = new Map(); // 本轮每卡重学次数上限（防死循环，每词最多重插 2 次）
+let lastUndoAt = 0;      // v2.0 撤销防竞态时间戳（避免 300ms 旧镜像回刷覆盖撤销态）
+let revDir = 'fw';       // 卡面方向：fw=看日文想中文（默认），rev=看中文想日文，ctx=挖空原句，audio=听音回忆（v2.0）
+let spTab = 'study';     // v2.0 首页三标签：study（学习）| vocab（词本）| tools（工具）
+let heroQMode = 'today'; // v2.0 今日队列快捷模式：today | due | new | wrong
+let remediationQueue = []; // v2.0 FSRS 强化队列（jpFsrsRemediationQueue）
+let fsrsRetentionScalar = 1; // v2.0 个性化留存校准因子（jpFsrsPersonalizationFit）
 let reviewStats = null;  // 本轮小结：{ total, again }
 let againIds = [];       // 1.6.2 本轮会话评「忘了」的词 id：小结页「↻ 重刷本轮忘了的词（N）」重建会话用
 let cursorId = null;     // 1.6.2 首页列表 j/k 键盘导航的选中行（按 data-id 记忆，跨 renderList 保留）
@@ -162,11 +167,15 @@ async function refresh() {
     chrome.storage.sync.get('jpSettings'),
     msg({ type: 'GET_HISTORY' }),
     loadDeckProgress(), // 冷启动引导要判断「无当前词书」（1.4.5 任务U）
+    chrome.storage.local.get(['jpFsrsRemediationQueue', 'jpFsrsPersonalizationFit']).catch(() => ({})),
   ];
-  const [vocab, statsRes, sync, histRes] = await Promise.all(jobs);
+  const [vocab, statsRes, sync, histRes, , localExtras] = await Promise.all(jobs);
   list = vocab;
   dailyStats = (statsRes && statsRes.stats) || {};
   histList = (histRes && histRes.list) || [];
+  remediationQueue = Array.isArray(localExtras && localExtras.jpFsrsRemediationQueue) ? localExtras.jpFsrsRemediationQueue : [];
+  const fitScalar = Number(localExtras && localExtras.jpFsrsPersonalizationFit && localExtras.jpFsrsPersonalizationFit.retentionScalar);
+  fsrsRetentionScalar = Number.isFinite(fitScalar) && fitScalar > 0 ? Math.min(3, Math.max(0.3, fitScalar)) : 1;
   const s = (sync && sync.jpSettings) || {};
   uiCfg.autoSpeak = s.autoSpeak !== false;
   jaSpeaker.configure({ rate: s.ttsRate, voiceName: s.ttsVoiceName }); // 1.4.8：复习页语速/嗓音接设置页
@@ -176,6 +185,7 @@ async function refresh() {
   renderStats();
   renderHero();
   renderShadowingMasteryCard(); // v1.6.8：🎙️ 发音跟读达成率卡片随词表刷新（统计视图挂载）
+  updateNavTabBadges();
 }
 
 // 1.4.8：轻量数据刷新（复习视图专用）——只更新词表/统计数据与 hero 数字，
@@ -191,6 +201,33 @@ async function refreshData() {
   dailyStats = (statsRes && statsRes.stats) || {};
   renderStats();
   renderHero();
+  updateNavTabBadges();
+}
+
+// —— v2.0 首页三标签切换（学习 / 词本 / 工具）——
+// 使用 document.body.dataset.spTab 控制显隐，保持 body.className === 'v-home' 严格兼容单测
+function setSpTab(tab) {
+  if (tab !== 'study' && tab !== 'vocab' && tab !== 'tools') tab = 'study';
+  spTab = tab;
+  try { if (document.body && document.body.dataset) document.body.dataset.spTab = tab; } catch (_) {}
+  try {
+    document.querySelectorAll('.sp-nav-tab').forEach((b) => {
+      const on = b.dataset && b.dataset.spTab === tab;
+      b.classList.toggle('active', on);
+      if (b.setAttribute) b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  } catch (_) {}
+}
+
+function updateNavTabBadges() {
+  const tabVocab = $('tab-vocab');
+  if (tabVocab) tabVocab.textContent = list.length ? `📚 词本 (${list.length})` : '📚 词本';
+  const scopeLabel = $('export-scope-label');
+  if (scopeLabel) {
+    const fl = filtered();
+    const isFiltered = !!(query || activeTag || filter !== 'all');
+    scopeLabel.textContent = isFiltered ? `仅导出当前筛选（${fl.length} 词）` : `仅导出当前筛选（全部 ${list.length} 词）`;
+  }
 }
 
 // —— 视图切换：body class 控制首页元素（hero/toolbar/list）显隐，各 section 自己 hidden ——
@@ -198,6 +235,9 @@ async function refreshData() {
 function setView(v) {
   viewNow = v;
   document.body.className = 'v-' + v;
+  if (v === 'home') {
+    try { if (document.body && document.body.dataset) document.body.dataset.spTab = spTab; } catch (_) {}
+  }
   $('review').classList.toggle('hidden', v !== 'review');
   $('browse').classList.toggle('hidden', v !== 'browse');
   $('statsview').classList.toggle('hidden', v !== 'stats');
@@ -237,21 +277,45 @@ function renderHero() {
   $('bar-rev').style.width = revTotal ? Math.min(100, Math.round((t.rev / revTotal) * 100)) + '%' : '0%';
   $('bar-new').style.width = goalNew ? Math.min(100, Math.round((Math.min(t.new, goalNew) / goalNew) * 100)) + '%' : '0%';
   $('bar-new').parentElement.classList.toggle('bar-done', goalNew && t.new >= goalNew);
-  const qLen = due + Math.min(newsLeft, Math.max(0, goalNew - t.new));
+  const qNewCap = Math.min(newsLeft, Math.max(0, goalNew - t.new));
+  const wrongN = list.filter((x) => statusOf(x) !== 'mastered' && (x.lapses || 0) >= 2).length;
+  const qLen = due + qNewCap;
+  // v2.0 同步队列快捷模式胶囊计数与高亮
+  try {
+    document.querySelectorAll('.hero-qpill').forEach((p) => {
+      const m = p.dataset && p.dataset.qmode;
+      p.classList.toggle('active', m === heroQMode);
+      if (m === 'today') p.textContent = qLen ? `今日队列 ${qLen}` : '今日队列';
+      else if (m === 'due') p.textContent = due ? `仅到期 ${due}` : '仅到期';
+      else if (m === 'new') p.textContent = newsLeft ? `仅新词 ${newsLeft}` : '仅新词';
+      else if (m === 'wrong') p.textContent = wrongN ? `错词 ${wrongN}` : '错词';
+    });
+  } catch (_) {}
   const btn = $('btn-study');
-  if (!qLen) {
+  if (heroQMode === 'due') {
+    btn.textContent = due ? `▶ 复习到期词（${due} 张）` : '✅ 暂无到期复习词';
+    btn.disabled = !due;
+    $('hero-hint').textContent = due ? `按到期时间优先，共 ${due} 词待复习` : '所有复习词均未到期，可切回「今日队列」或「仅新词」';
+  } else if (heroQMode === 'new') {
+    btn.textContent = newsLeft ? `▶ 学习新词（${Math.min(newsLeft, Math.max(goalNew || 10, 1))} 张）` : '暂无未学新词';
+    btn.disabled = !newsLeft;
+    $('hero-hint').textContent = newsLeft ? `新词池共 ${newsLeft} 词 · 每次按每日目标推进` : '去「＋ 挑新词」或「工具 → 词书中心」补充新词';
+  } else if (heroQMode === 'wrong') {
+    btn.textContent = wrongN ? `🔥 错题特训（${Math.min(wrongN, 30)} 张）` : '✅ 暂无高频错词';
+    btn.disabled = !wrongN;
+    $('hero-hint').textContent = wrongN ? `忘了 ≥2 次的顽固词共 ${wrongN} 个，按遗忘次数优先` : '目前没有忘了 ≥2 次的错词，继续保持！';
+  } else if (!qLen) {
     btn.textContent = '✅ 今日已全部完成';
     btn.disabled = true;
     $('hero-hint').textContent = t.new + t.rev
       ? `今日已学 ${t.new + t.rev} 张卡${newsLeft ? `；新词池还有 ${newsLeft} 个，明天继续` : '，全部学完啦'}`
       : '没有到期复习的词；点「＋ 挑新词」从查词记录选几个新词开始';
   } else {
-    btn.textContent = `▶ 开始今日学习（${qLen} 张）`;
+    btn.textContent = `▶ 开始今日队列（${qLen} 张）`;
     btn.disabled = false;
-    $('hero-hint').textContent = `到期复习 ${due}${newsLeft ? ' · 新词 ' + Math.min(newsLeft, Math.max(0, goalNew - t.new)) : ''}`;
+    $('hero-hint').textContent = `到期复习 ${due}${qNewCap ? ' · 新词 ' + qNewCap : ''}${remediationQueue.length ? ' · 强化提权 ' + remediationQueue.length : ''}`;
   }
   // 错题特训入口（1.4.5 任务U）：lapses≥2 且未掌握，0 时隐藏
-  const wrongN = list.filter((x) => statusOf(x) !== 'mastered' && (x.lapses || 0) >= 2).length;
   const drill = $('btn-wrong-drill');
   drill.classList.toggle('hidden', !wrongN);
   if (wrongN) drill.textContent = `🔥 错题特训（${wrongN}）`;
@@ -772,6 +836,8 @@ function beginReviewSession(queue) {
   reviewIndex = 0;
   flipped = false;
   pendingNext = false;
+  pendingRelearnItem = null; // v2.0 本轮内重学挂起卡清空
+  relearnCounts = new Map();
   undoStack = []; // 1.5.2：新会话撤销栈清空（撤销只对本轮评分有意义）
   againIds = [];  // 1.6.2：新会话「忘了」清单清空（小结页重刷按钮以本轮为准）
   reviewStats = { total: queue.length, again: 0 };
@@ -780,7 +846,29 @@ function beginReviewSession(queue) {
 }
 
 function startStudy() {
+  if (heroQMode === 'due') {
+    startReview();
+    return;
+  }
+  if (heroQMode === 'wrong') {
+    startWrongDrill();
+    return;
+  }
   const t = todayStats();
+  if (heroQMode === 'new') {
+    const cap = Math.max(studyCfg.dailyNew || 10, 1);
+    const news = list
+      .filter(isNewItem)
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+      .slice(0, cap);
+    if (!news.length) {
+      toast('新词池为空：先从网页收藏或「＋ 挑新词」加入几个词');
+      return;
+    }
+    reviewMode = 'today';
+    beginReviewSession(news);
+    return;
+  }
   // 词书优先：当前词书当前单元的词先入队（未收藏词自动 SAVE_WORD 收藏）
   prepareDeckNewWords(t).then((newFirst) => {
     const r = buildTodayQueue(list, {
@@ -788,6 +876,8 @@ function startStudy() {
       dailyRevMax: studyCfg.dailyRevMax,
       doneNew: t.new,
       newFirst: newFirst,
+      remediationWords: remediationQueue,
+      includeRemediation: true,
     });
     if (!r.queue.length) {
       toast('今日没有待学内容：没有到期复习词，新词目标已完成');
@@ -827,7 +917,14 @@ function startWrongDrill() {
 // 卡状态取 list 最新 FSRS 结果（评分响应已整条替换），再评一轮走正常 REVIEW_GRADE。
 // 队列异常为空时回落全量到期复习（startReview），不会开出空会话。
 function startAgainDrill() {
-  const q = reviewQueue.filter((x) => againIds.includes(x.id));
+  const seen = new Set();
+  const q = [];
+  for (const x of reviewQueue) {
+    if (!x || !againIds.includes(x.id) || seen.has(x.id)) continue;
+    seen.add(x.id);
+    const latest = list.find((it) => it.id === x.id) || x;
+    q.push(latest);
+  }
   if (!q.length) {
     startReview();
     return;
@@ -835,18 +932,18 @@ function startAgainDrill() {
   beginReviewSession(q); // reviewMode 保持不变（today/due 子轮次；wrong 小结不走此入口）
 }
 
-// —— 音调莫拉可视化（与气泡同规则：标签解析核位置，莫拉画高低线）——
+// —— 音调莫拉可视化（东京标准规则 + 独立促音/长音莫拉）——
 // 1.5.3 口径：label 缺失直接返回空串，review-pitch 保持 showReviewCard 重置的 hidden+空态，
 // 不留空壳占位；「词非新词但缺音调数据」属词典数据缺口，不在 UI 加文字弱提示（保持干净，有意为之）
 function pitchHtml(kana, label) {
   if (!label) return '';
   const k = pitchKernel(label);
   if (k == null || !kana) return `<span class="pv-fallback">⟨音调 ${escapeHtml(label)}⟩</span>`;
-  const ms = morae(kana);
+  const ms = pitchMorae(kana);
   if (!ms.length || k > ms.length) return '';
   let html = '<span class="pv" title="音调 ' + escapeHtml(label) + '">';
   ms.forEach(function (m, i) {
-    const high = k === 0 ? i > 0 : i < k;
+    const high = k === 0 ? i > 0 : (k === 1 ? i === 0 : (i > 0 && i < k));
     html += `<span class="pv-m${high ? ' h' : ' l'}">${escapeHtml(m)}</span>`;
     if (k >= 1 && i === k - 1) html += '<span class="pv-drop">↘</span>';
   });
@@ -902,16 +999,9 @@ function fmtTs(ts) {
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
 
-// 1.5.2：YouTube 收藏词的「回原文」直达播放点——url 追加 t=<秒>s 参数。
-// 已有 t=（YouTube 分享链常见）则原位替换；无 t= 时追加参数（无 query 用 ?t=，
-// 有 query 用 &t=；带 #hash 的 URL 插到 hash 前，避免参数落进 fragment 失效）。
+// 1.5.2/v2.0：支持 YouTube (?t=Ns) / Twitch VOD (?t=XhYmZs) / Bilibili (?t=N) 时间戳回跳
 function withVideoTime(url, t) {
-  const secs = Math.round(Number(t)) + 's';
-  if (/[?&]t=[^&#]*/.test(url)) return url.replace(/([?&]t=)[^&#]*/, '$1' + secs); // $1 已含 t=，只补秒数
-  const hashIdx = url.indexOf('#');
-  const sep = url.indexOf('?') >= 0 ? '&' : '?';
-  if (hashIdx >= 0) return url.slice(0, hashIdx) + sep + 't=' + secs + url.slice(hashIdx);
-  return url + sep + 't=' + secs;
+  return formatSourceUrlWithTime(url, t);
 }
 
 // —— 背面情境区：收藏原句（主例句位）+ 来源文章 + 其他收藏原句 ——
@@ -919,15 +1009,15 @@ function ctxHtml(x) {
   const extra = (Array.isArray(x.sentences) ? x.sentences : []).filter(
     (s, i, arr) => s && s !== x.sentence && arr.indexOf(s) === i
   );
-  const srcUrl = safeHttpUrl(x.url);
-  // 1.5.2：来源是 YouTube 且收藏时带了播放秒数（entry.t，SW 已按 0-86400 校验落库）
-  // → 链接拼时间戳直达播放点，文案「回视频 m:ss」；非视频/无 t 维持「回原文」
-  const isVideo = srcUrl && x.t != null && /youtube\.com|youtu\.be/.test(srcUrl);
-  const jumpUrl = isVideo ? withVideoTime(srcUrl, x.t) : '';
+  const srcUrl = safeHttpUrl(x.url || x.sourceUrl);
+  const vt = x.t != null ? x.t : x.videoTime;
+  const isVideo = srcUrl && vt != null && /youtube\.com|youtu\.be|twitch\.tv\/videos\/|bilibili\.com\/video\//i.test(srcUrl);
+  const jumpUrl = isVideo ? withVideoTime(srcUrl, vt) : '';
+  const srcTitle = String(x.title || x.sourceTitle || '');
   let html = '';
-  if (x.title || srcUrl) {
-    html += `<p class="rv-src">📌 来自《${escapeHtml(x.title || '未命名页面')}》` +
-      (srcUrl ? ` · <a href="${escapeAttr(jumpUrl || srcUrl)}" target="_blank" rel="noreferrer">${isVideo ? '回视频 ' + fmtTs(x.t) : '回原文'}</a>` : '') + `</p>`;
+  if (srcTitle || srcUrl) {
+    html += `<p class="rv-src">📌 来自《${escapeHtml(srcTitle || '未命名页面')}》` +
+      (srcUrl ? ` · <a href="${escapeAttr(jumpUrl || srcUrl)}" target="_blank" rel="noreferrer">${isVideo ? '回视频 ' + fmtTs(vt) : '回原文'}</a>` : '') + `</p>`;
   }
   if (extra.length) {
     html += extra.slice(0, 2).map(function (s) {
@@ -936,6 +1026,30 @@ function ctxHtml(x) {
     }).join('');
   }
   return html;
+}
+
+// v2.0：原句目标词安全高亮（纯文本域定位后分片 escape，杜绝 XSS）
+function highlightSentenceHtml(sentence, word) {
+  const s = String(sentence || '');
+  const w = String(word || '').trim();
+  if (!s) return '';
+  if (!w) return escapeHtml(s);
+  const i = s.indexOf(w);
+  if (i < 0) return escapeHtml(s);
+  return escapeHtml(s.slice(0, i)) +
+    `<mark class="rv-word-hl">${escapeHtml(s.slice(i, i + w.length))}</mark>` +
+    escapeHtml(s.slice(i + w.length));
+}
+
+// v2.0：刷新 1/2/3/4 评分按钮上的实时 FSRS 间隔预览
+function updateGradeIntervalHints(item) {
+  if (!item) return;
+  const iv = previewFsrsIntervals(item, Date.now(), fsrsRetentionScalar);
+  const setIv = (id, label) => { const el = $(id); if (el) el.textContent = label; };
+  setIv('iv-again', iv.again.label);
+  setIv('iv-hard', iv.hard.label);
+  setIv('iv-good', iv.good.label);
+  setIv('iv-easy', iv.easy.label);
 }
 
 // —— 1.5.1 上下文回忆卡（第三卡面方向 ctx）：正面=目标词挖空的原句，翻面后与 fw 同款背面 ——
@@ -955,10 +1069,10 @@ function ctxClozeHtml(item) {
   return `<span class="rv-cloze">${escapeHtml(ctxClozePlain(item) || '')}</span>`;
 }
 
-// 1.5.1：该方向正面是否需要藏答案（词面/假名/音调/朗读按钮）——rev 一律藏；ctx 有原句时藏；
+// 1.5.1/v2.0：该方向正面是否需要藏答案（词面/假名/音调）——rev/audio 一律藏；ctx 有原句时藏；
 // fw 与 ctx 回落（无原句）视图不藏
 function frontSpoilsAnswer(dir, item) {
-  if (dir === 'rev') return true;
+  if (dir === 'rev' || dir === 'audio') return true;
   if (dir === 'ctx') return !!ctxClozePlain(item);
   return false;
 }
@@ -1084,12 +1198,13 @@ function showReviewCard() {
     $('btn-flip').classList.add('hidden');
     $('grade').classList.add('hidden');
     $('btn-review-speak').classList.add('hidden');
+    if ($('btn-review-slow')) $('btn-review-slow').classList.add('hidden');
+    if ($('btn-review-master')) $('btn-review-master').classList.add('hidden');
+    if ($('review-kbd-bar')) $('review-kbd-bar').classList.add('hidden');
     $('btn-review-audio').classList.add('hidden'); // 1.6.4 小结态无卡，原声按钮一并隐藏
-    $('btn-review-again').classList.toggle('hidden', !dueLeft);
-    // 1.6.2 小结按钮语义修正（审计：原「刷掉忘了的词」实为全量到期）：本轮忘了 N 张
-    // → 改「↻ 重刷本轮忘了的词（N）」= 只刷 againIds（startAgainDrill）；忘了 0 张或
-    // 错题特训小结 → 维持「再来一轮（全量到期）」旧语义。可见性口径不变（还有到期词才显示）
     const reN = reviewMode === 'wrong' ? 0 : againIds.length;
+    // v2.0 修复：Again 卡已设短间隔或被记住，只要本轮有忘了的词（reN>0）或仍有到期词都显示按钮
+    $('btn-review-again').classList.toggle('hidden', !(dueLeft || reN));
     $('btn-review-again').textContent = reN ? `↻ 重刷本轮忘了的词（${reN}）` : '再来一轮（全量到期）';
     renderUndoBtn(); // 1.5.2：小结态无卡可撤销，随 flipped=false 隐藏
     renderHero();
@@ -1098,35 +1213,45 @@ function showReviewCard() {
   $('btn-review-again').classList.add('hidden');
   flipped = false;
   pendingNext = false;
+  pendingRelearnItem = null;
   $('review-card').classList.remove('again-flash');
   const st = statusOf(item);
-  // 1.5.1 ctx 方向：正面=挖空原句；无原句/原句不含目标词时回落 fw 视图并在标签注明「无原句」
+  // 1.5.1 ctx 方向 / v2.0 audio 听音方向
   const cloze = revDir === 'ctx' ? ctxClozePlain(item) : null;
   const dirLabel = revDir === 'rev' ? '中 → 日'
+    : revDir === 'audio' ? '🎧 听音回忆'
     : revDir === 'ctx' ? (cloze ? '原句回忆 · 日 → 中' : '无原句 · 日→中')
     : '日 → 中';
+  const relearnTag = item._relearn ? ' · ↻ 本轮重学' : '';
   // 1.6.2：同日重刷（今天已评分过、到期又落在今天）追加「· 今日已刷」弱提示，纯展示不改调度
-  $('review-tag').textContent = `${reviewIndex + 1} / ${reviewQueue.length} · ${STATUS_META[st].icon} ${STATUS_META[st].label} · ${dirLabel}` +
-    (sameDayRevisit(item) ? ' · 今日已刷' : '');
-  // 正面大字位：rev=中文释义（假名和词都是答案，不能提前露；缺失时用占位符而非剧透词面——1.4.8）；
-  // ctx=挖空原句（1.5.1）；fw 与 ctx 回落=日文词
-  if (revDir === 'ctx' && cloze) {
+  $('review-tag').textContent = `${reviewIndex + 1} / ${reviewQueue.length} · ${STATUS_META[st].icon} ${STATUS_META[st].label} · ${dirLabel}${relearnTag}` +
+    (!item._relearn && sameDayRevisit(item) ? ' · 今日已刷' : '');
+  // 正面大字位：audio=听音提示；rev=中文释义；ctx=挖空原句；fw=日文词
+  if (revDir === 'audio') {
+    $('review-word').innerHTML = `<span class="rv-audio-prompt">🎧 听音回忆<small>按 <kbd>R</kbd> 重播 · <kbd>S</kbd> 慢速 · <kbd>Space</kbd> 翻面</small></span>`;
+  } else if (revDir === 'ctx' && cloze) {
     $('review-word').innerHTML = ctxClozeHtml(item);
   } else {
     $('review-word').textContent = revDir === 'rev'
       ? (item.meaning || senseLines(item).split('\n')[0] || '（此卡缺中文释义，翻面查看）')
       : item.word;
   }
-  // 会剧透答案的方向（rev 一律 / ctx 有原句时）正面先藏假名与朗读按钮（1.5.1）
+  // 会剧透答案的方向（rev / audio / ctx 有原句）正面先藏假名与音调；audio 模式保留朗读与慢速按钮
   const spoils = frontSpoilsAnswer(revDir, item);
+  const hideSpeak = spoils && revDir !== 'audio';
   $('review-phonetic').textContent = spoils ? '' : (item.kana || '');
-  $('review-pitch').classList.add('hidden');
-  $('review-pitch').innerHTML = '';
+  // v2.0：词条本身已存 pitch 时零延迟直接绘制音调，不再苦等 CARD_DETAIL
+  const inlinePitch = item.pitch ? pitchHtml(item.kana || '', item.pitch) : '';
+  $('review-pitch').innerHTML = inlinePitch;
+  $('review-pitch').classList.toggle('hidden', !inlinePitch || spoils);
   $('review-back').classList.add('hidden');
   $('grade').classList.add('hidden');
   $('btn-flip').classList.remove('hidden');
   $('btn-flip').textContent = '显示答案（空格）';
-  $('btn-review-speak').classList.toggle('hidden', spoils);
+  $('btn-review-speak').classList.toggle('hidden', hideSpeak);
+  if ($('btn-review-slow')) $('btn-review-slow').classList.toggle('hidden', hideSpeak);
+  if ($('btn-review-master')) $('btn-review-master').classList.toggle('hidden', statusOf(item) === 'mastered');
+  if ($('review-kbd-bar')) $('review-kbd-bar').classList.remove('hidden');
   // 1.6.4 原声按钮：词条带 audioClipId/audioMeta 才亮，标注时长（audioMeta.durationMs）
   const clip = hasAudioClip(item);
   $('btn-review-audio').classList.toggle('hidden', !clip);
@@ -1135,27 +1260,36 @@ function showReviewCard() {
     $('btn-review-audio').textContent = '🎙️ 原声' + (durMs ? ` (${(durMs / 1000).toFixed(1)}s)` : '');
   }
   renderCardShadowingHistory(item); // v1.6.8：正面历史发音最高等级徽标（🎙️ S · 92）
-  // 背面先渲染本地数据（收藏时存的义项/原句/来源），词典详情到达后再升级
+  // 背面先渲染核心回忆区（主释义 + 高亮原句 + 来源回跳），其余次级区块收进渐进披露折叠抽屉
   $('review-meaning').textContent = item.meaning || '';
   $('rv-senses').innerHTML = senseBlockHtml(item.senses, []);
-  $('review-sentence').textContent = item.sentence || '';
+  if (item.sentence) {
+    $('review-sentence').innerHTML = highlightSentenceHtml(item.sentence, item.word);
+    if ($('btn-review-sent-speak')) $('btn-review-sent-speak').classList.remove('hidden');
+  } else {
+    $('review-sentence').textContent = '';
+    if ($('btn-review-sent-speak')) $('btn-review-sent-speak').classList.add('hidden');
+  }
   $('rv-ctx').innerHTML = ctxHtml(item);
+  // 渐进披露抽屉默认收起以保证 2 秒速刷体验；若缺主释义则自动展开辅助查看义项
+  const moreDet = $('rv-more-details');
+  if (moreDet) moreDet.open = !String(item.meaning || '').trim();
   // 1.6.4 原句语法剖析块（🌿 展开/收起；无原句自然为空）
   $('rv-syntax').innerHTML = syntaxBlockHtml(item.sentence);
   renderSentenceClauseTree(item.sentence); // v1.6.8：背面长难句主从从句嵌套树（≥2 子句才显示）
   $('rv-rich').innerHTML = richHtml(item, null);
   resetShadowingPanel(item); // 1.6.7：影子跟读面板随卡重置（评分/波形/录音态清空）
   renderReviewTags(item); // 1.6.3：背面底部标签胶囊 + 打标入口（翻面后可见）
+  updateGradeIntervalHints(item); // v2.0：刷新 1/2/3/4 实时 FSRS 间隔预览
   loadCardDetail(item);
-  // 新卡自动发音（1.4.5 任务U）：正向卡 + 从未复习过 + 设置开启 → 延时 350ms 朗读；
-  // 1.6.4：带原声切片的词原声优先（失败自动回退 TTS）；speakToken 在下次
-  // showReviewCard / 小结时自增，快速翻卡或退出复习不会叠音
-  if (revDir === 'fw' && uiCfg.autoSpeak && (item.reviews || 0) === 0) {
+  // v2.0 自动发音升级：audio 模式必自动播放（150ms）；fw 模式开启 autoSpeak 时对所有卡生效（不再限于 reviews===0）
+  if (revDir === 'audio' || (revDir === 'fw' && uiCfg.autoSpeak)) {
     const token = speakToken;
+    const delay = revDir === 'audio' ? 150 : 280;
     setTimeout(() => {
       if (token !== speakToken || viewNow !== 'review') return;
-      speakWithClip(item, item.word);
-    }, 350);
+      speakWithClip(item, item.word, { kana: item.kana });
+    }, delay);
   }
   renderUndoBtn(); // 1.5.2：新卡入场未翻面，撤销按钮隐藏
 }
@@ -1166,6 +1300,18 @@ async function flipReview() {
   if (pendingNext) {
     pendingNext = false;
     $('review-card').classList.remove('again-flash');
+    // v2.0 Anki 式本轮内重学：答「忘了」推进时将词条插回 3~4 张后（单会话最多重插 2 次）
+    if (pendingRelearnItem) {
+      const reItem = pendingRelearnItem;
+      pendingRelearnItem = null;
+      const cnt = relearnCounts.get(reItem.id) || 0;
+      if (cnt < 2) {
+        relearnCounts.set(reItem.id, cnt + 1);
+        const latest = list.find((x) => x.id === reItem.id) || reItem;
+        const insertAt = Math.min(reviewQueue.length, reviewIndex + 4);
+        reviewQueue.splice(insertAt, 0, Object.assign({}, latest, { _relearn: true }));
+      }
+    }
     reviewIndex += 1;
     showReviewCard();
     return;
@@ -1176,9 +1322,17 @@ async function flipReview() {
   await new Promise((r) => setTimeout(r, 140));
   flipped = !flipped;
   const item = reviewQueue[reviewIndex];
-  // 1.5.1 ctx 方向翻面：正面挖空原句 ↔ 背面大字位换回词+假名（走 fw 的背面：词+假名+释义）
+  // 1.5.1 ctx 方向 / v2.0 audio 听音方向翻面还原
   const cloze = revDir === 'ctx' && item ? ctxClozePlain(item) : null;
-  if (revDir === 'rev' && item) {
+  if (revDir === 'audio' && item) {
+    if (flipped) {
+      $('review-word').textContent = item.word;
+      $('review-phonetic').textContent = item.kana || '';
+    } else {
+      $('review-word').innerHTML = `<span class="rv-audio-prompt">🎧 听音回忆<small>按 <kbd>R</kbd> 重播 · <kbd>S</kbd> 慢速 · <kbd>Space</kbd> 翻面</small></span>`;
+      $('review-phonetic').textContent = '';
+    }
+  } else if (revDir === 'rev' && item) {
     // 反向卡翻面：大字换回日文词 + 假名（正面问题=中文释义，背面 review-meaning 仍可对照）
     if (flipped) {
       $('review-word').textContent = item.word;
@@ -1200,8 +1354,10 @@ async function flipReview() {
   $('review-back').classList.toggle('hidden', !flipped);
   $('grade').classList.toggle('hidden', !flipped);
   $('btn-flip').classList.toggle('hidden', flipped);
-  // 会剧透答案的方向（rev / ctx 有原句）翻面后才露出朗读按钮与音调图（答案可以听了）
-  $('btn-review-speak').classList.toggle('hidden', frontSpoilsAnswer(revDir, item) && !flipped);
+  // 会剧透答案的方向（rev / ctx 有原句）翻面后才露出朗读/慢速按钮与音调图
+  const hideSpeakAfter = frontSpoilsAnswer(revDir, item) && revDir !== 'audio' && !flipped;
+  $('btn-review-speak').classList.toggle('hidden', hideSpeakAfter);
+  if ($('btn-review-slow')) $('btn-review-slow').classList.toggle('hidden', hideSpeakAfter);
   if (frontSpoilsAnswer(revDir, item) && $('review-pitch').innerHTML) {
     $('review-pitch').classList.toggle('hidden', !flipped);
   }
@@ -1238,11 +1394,15 @@ async function gradeReview(grade) {
   if (gi >= 0 && res.item) list[gi] = res.item;
   renderHero();
   if (grade === 'again') {
-    // 场景记忆：答"忘了"不翻页，停在当前卡结合例句再记一遍
+    // 场景记忆 + v2.0 本轮内重学：停在当前卡结合例句再记一遍，推进后 3-4 张后自动重现
     pendingNext = true;
+    pendingRelearnItem = item;
     flipped = true;
     $('review-card').classList.add('again-flash');
-    $('review-tag').textContent = `忘了 · 结合卡片再记一遍「${item.word}」`;
+    const willRelearn = (relearnCounts.get(item.id) || 0) < 2;
+    $('review-tag').textContent = willRelearn
+      ? `忘了 · 稍后本轮重现 · 结合卡片再记一遍「${item.word}」`
+      : `忘了 · 结合卡片再记一遍「${item.word}」`;
     $('grade').classList.add('hidden');
     $('review-back').classList.remove('hidden');
     const firstEx = document.querySelector('#review-back .rv-ex');
@@ -1269,38 +1429,51 @@ function renderUndoBtn() {
   btn.disabled = undoStack.length === 0;
 }
 
-// 1.5.2 撤销上一次评分（按钮 / Ctrl/Cmd+Z 同一入口）：弹栈 → prev 整体替换本地词表与
-// 复习队列中的该卡 → 重画。分支：
-//  · 撤销的是当前正看着的卡（again 停留态最常见）：reviewIndex 不动，showReviewCard 重画
-//    后接一次 flipReview 恢复 flipped=true 直接显背面，可立即重选评分；
-//  · 否则（该卡评分后已推进）：reviewIndex 回退 1 张重画，正面未翻面态（等同 Anki 撤销后重答）。
-// 口径：只回滚侧栏本地态；SW 存储的 FSRS 与当日 dailyStats 不回收（见 undoStack 声明处注释）。
+// 1.5.2/v2.0 撤销上一次评分：本地回滚 + 发送 REVIEW_UNDO 写回 SW 分桶（防止 300ms 镜像回刷覆盖）
 function undoGrade() {
   if (viewNow !== 'review' || !undoStack.length) return;
-  // 翻转动画进行中忽略（与 flipReview 的连点保护同口径）：连续 Cmd+Z 撞上 140ms 翻转窗口
-  // 会让 flipped 布尔来回翻转错乱显隐，此弹栈留待下一次按键
   if ($('review-card').classList.contains('rv-flip-out')) return;
   const entry = undoStack.pop();
+  lastUndoAt = Date.now();
   const li = list.findIndex(function (x) { return x.id === entry.id; });
   if (li >= 0) list[li] = entry.prev;
   const qi = reviewQueue.findIndex(function (x) { return x.id === entry.id; });
   if (qi >= 0) reviewQueue[qi] = entry.prev;
   if (reviewStats && entry.grade === 'again') {
-    reviewStats.again = Math.max(0, reviewStats.again - 1); // 本轮小结「忘了 N 张」同步回退
-    // 1.6.2：撤销「忘了」评分同步回收 againIds，小结重刷按钮计数不虚增
+    reviewStats.again = Math.max(0, reviewStats.again - 1);
     const ai = againIds.indexOf(entry.id);
     if (ai >= 0) againIds.splice(ai, 1);
   }
-  pendingNext = false; // again 停留态一并解除
+  pendingNext = false;
+  pendingRelearnItem = null;
+  // v2.0 同步回滚 SW 侧 FSRS 状态（SW 缺席时静默降级为本地回滚）
+  msg({ type: 'REVIEW_UNDO', id: entry.id, prev: entry.prev }).catch(() => {});
   const cur = reviewQueue[reviewIndex];
   if (cur && cur.id === entry.id) {
-    showReviewCard(); // 先重画正面（复位翻面/停留态），再翻回背面
+    showReviewCard();
     flipReview();
   } else if (reviewIndex > 0) {
     reviewIndex -= 1;
     showReviewCard();
   } else {
-    showReviewCard(); // 防御：栈顶卡不在当前位的异常场景，至少重画对齐
+    showReviewCard();
+  }
+}
+
+// v2.0 复习中一键标已掌握（M 键 / ✓ 按钮）：立即毕业并跳至下一张
+async function masterCurrentReviewCard() {
+  if (viewNow !== 'review') return;
+  const item = reviewQueue[reviewIndex];
+  if (!item) return;
+  const r = await msg({ type: 'WORD_MASTER', id: item.id });
+  if (r && r.ok) {
+    const gi = list.findIndex((x) => x.id === item.id);
+    if (gi >= 0 && r.item) list[gi] = r.item;
+    pendingNext = false;
+    pendingRelearnItem = null;
+    toast(`✓ 已标记掌握「${escapeHtml(item.word)}」`);
+    reviewIndex += 1;
+    showReviewCard();
   }
 }
 
@@ -1311,6 +1484,8 @@ function exitReview() {
   reviewIndex = 0;
   flipped = false;
   pendingNext = false;
+  pendingRelearnItem = null;
+  relearnCounts = new Map();
   reviewStats = null;
   undoStack = []; // 1.5.2：撤销栈随会话结束清空
   againIds = [];  // 1.6.2：「忘了」清单随会话结束清空
@@ -1530,15 +1705,39 @@ $('search').addEventListener('input', (e) => {
   }, 250);
 });
 
-document.querySelectorAll('.chip').forEach((btn) => {
+// v2.0 修复：仅限定 .filters .chip，不再误清复习方向/语法库/统计/台词本等其他视图的 .chip.active
+document.querySelectorAll('.filters .chip').forEach((btn) => {
   btn.addEventListener('click', () => {
-    if (!btn.dataset.filter) return; // 复习方向/浏览库等 chip 不参与筛选（防 filter 被置空）
-    document.querySelectorAll('.chip').forEach((b) => b.classList.remove('active'));
+    if (!btn.dataset.filter) return;
+    document.querySelectorAll('.filters .chip').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     filter = btn.dataset.filter;
     renderList();
+    updateNavTabBadges();
   });
 });
+
+// v2.0 三标签主导航（学习 / 词本 / 工具）与今日队列快捷模式切换
+document.querySelectorAll('.sp-nav-tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setSpTab(btn.dataset.spTab || 'study');
+  });
+});
+document.querySelectorAll('.hero-qpill').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    heroQMode = btn.dataset.qmode || 'today';
+    renderHero();
+  });
+});
+if ($('btn-hero-practice')) {
+  $('btn-hero-practice').addEventListener('click', () => {
+    const pBtn = $('btn-practice');
+    if (pBtn && typeof pBtn.click === 'function') pBtn.click();
+  });
+}
+if ($('btn-tool-local-media')) {
+  $('btn-tool-local-media').addEventListener('click', () => openLocalMediaPlayer());
+}
 
 // —— 1.6.3 标签栏交互（事件委托）：点胶囊切换筛选；🎯/✏ 仅刷此标签（复习/练习）——
 $('tagbar').addEventListener('click', (ev) => {
@@ -1561,16 +1760,26 @@ $('btn-review').addEventListener('click', startReview);
 $('btn-wrong-drill').addEventListener('click', startWrongDrill);
 $('btn-exit-review').addEventListener('click', exitReview);
 $('btn-flip').addEventListener('click', flipReview);
-$('review-card').addEventListener('click', flipReview);
+$('review-card').addEventListener('click', (e) => {
+  // 点击背面交互控件（链接/按钮/折叠详情/跟读画布/输入框）不触发卡面翻回
+  if (e && e.target && typeof e.target.closest === 'function' &&
+      e.target.closest('a, button, summary, input, label, canvas, .rv-more-details, .rv-tags')) return;
+  flipReview();
+});
 $('btn-undo-grade').addEventListener('click', undoGrade); // 1.5.2：撤销上一次评分（与 Ctrl/Cmd+Z 同入口）
 document.querySelectorAll('[data-grade]').forEach((btn) => {
   btn.addEventListener('click', () => gradeReview(btn.dataset.grade));
 });
 
-// —— 复习卡朗读（1.4.8）：共享 TTS 模块，语速/嗓音接设置页 jpSettings.ttsRate/ttsVoiceName ——
+// —— 复习卡朗读（1.4.8 / v2.0）：支持 slow 0.75x 与 kana 提示，走共享 TTS 模块（自动衔接 SW SPEAK_TTS）——
 const jaSpeaker = createJaSpeaker();
-function speakJa(text) {
-  jaSpeaker.speak(text);
+function speakJa(text, opts) {
+  if (!text) return;
+  if (opts && (opts.slow || opts.rate || opts.kana)) {
+    jaSpeaker.speak(text, opts);
+  } else {
+    jaSpeaker.speak(text);
+  }
 }
 
 // ===== 1.6.4 多媒体原声复习卡（Round14 分工C）=====
@@ -1598,11 +1807,13 @@ async function fetchClipUrl(item) {
   return url;
 }
 
-// DataURL 播放：resolve=true 正常播完；构造/加载/play 任一失败 reject（调用方回退 TTS）
-function playAudioDataUrl(url) {
+// DataURL 播放：resolve=true 正常播完；支持 opts.slow（0.75x 慢速回放）；失败 reject（调用方回退 TTS）
+function playAudioDataUrl(url, opts) {
   return new Promise((resolve, reject) => {
     try {
       const a = new Audio(url);
+      if (opts && opts.slow) a.playbackRate = 0.75;
+      else if (opts && Number(opts.rate) > 0) a.playbackRate = Number(opts.rate);
       a.onended = () => resolve(true);
       a.onerror = () => reject(new Error('AUDIO_PLAY_FAIL'));
       const p = a.play();
@@ -1613,19 +1824,20 @@ function playAudioDataUrl(url) {
   });
 }
 
-// 原声优先播放入口：有切片先试原声，失败/无切片回退 TTS。
+// 原声优先播放入口：有切片先试原声，失败/无切片回退 TTS（支持 slow 0.75x 与 kana 读音提示）。
 // 返回 'clip' | 'tts'（测试与日志用，调用方无需处理）。
-async function speakWithClip(item, fallbackText) {
+async function speakWithClip(item, fallbackText, opts) {
   if (hasAudioClip(item)) {
     const url = await fetchClipUrl(item);
     if (url) {
       try {
-        await playAudioDataUrl(url);
+        await playAudioDataUrl(url, opts);
         return 'clip';
       } catch (_) { /* 落回 TTS */ }
     }
   }
-  speakJa(fallbackText || (item && item.word) || '');
+  const mergedOpts = Object.assign({}, opts || {}, { kana: (opts && opts.kana) || (item && item.kana) || '' });
+  speakJa(fallbackText || (item && item.word) || '', mergedOpts);
   return 'tts';
 }
 
@@ -2232,15 +2444,36 @@ $('btn-review-speak').addEventListener('click', (e) => {
   e.stopPropagation(); // 别触发卡面翻面
   const item = reviewQueue[reviewIndex];
   if (!item) return;
-  speakWithClip(item, item.word); // 1.6.4：有原声切片优先原声，失败回退 TTS
+  speakWithClip(item, item.word, { kana: item.kana }); // 1.6.4/v2.0：有原声切片优先原声，失败回退 TTS
 });
+if ($('btn-review-slow')) {
+  $('btn-review-slow').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const item = reviewQueue[reviewIndex];
+    if (!item) return;
+    speakWithClip(item, item.word, { slow: true, rate: 0.75, kana: item.kana });
+  });
+}
+if ($('btn-review-master')) {
+  $('btn-review-master').addEventListener('click', (e) => {
+    e.stopPropagation();
+    masterCurrentReviewCard();
+  });
+}
+if ($('btn-review-sent-speak')) {
+  $('btn-review-sent-speak').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const item = reviewQueue[reviewIndex];
+    if (item && item.sentence) speakJa(item.sentence);
+  });
+}
 
-// —— 1.6.4 🎙️ 原声按钮：显式播放真人视频切片（快捷键 v 同入口；失败回退 TTS）——
+// —— 1.6.4 🎙️ 原声按钮：显式播放真人视频切片（快捷键 v / r 同入口；失败回退 TTS）——
 $('btn-review-audio').addEventListener('click', (e) => {
   e.stopPropagation();
   const item = reviewQueue[reviewIndex];
   if (!item) return;
-  speakWithClip(item, item.word);
+  speakWithClip(item, item.word, { kana: item.kana });
 });
 
 // 背面例句 🔊（委托：详情异步到达也能响应）
@@ -2302,9 +2535,16 @@ $('btn-settings').addEventListener('click', () => {
   }
 });
 
-// —— 导出下拉菜单 ——
+// —— 导出下拉菜单（v2.0 支持「仅导出当前筛选」与 JP-Mining-v2 AnkiConnect 富模板+原声上传）——
+function exportTargetList() {
+  const only = $('export-filtered-only');
+  if (only && only.checked) return filtered();
+  return list;
+}
+
 $('btn-export-toggle').addEventListener('click', (ev) => {
   ev.stopPropagation();
+  updateNavTabBadges();
   $('export-menu').classList.toggle('hidden');
 });
 document.addEventListener('click', (ev) => {
@@ -2315,29 +2555,35 @@ $('export-menu').addEventListener('click', (ev) => {
 });
 
 $('btn-export-csv').addEventListener('click', () => {
-  const csv = toAnkiCsv(list);
+  const target = exportTargetList();
+  const csv = toAnkiCsv(target);
   downloadText(`日语生词本_Anki_${stamp()}.csv`, csv, 'text/csv;charset=utf-8');
 });
 
 $('btn-export-anki-plus').addEventListener('click', () => {
-  const tsv = toAnkiTsvEnriched(list);
+  const target = exportTargetList();
+  const tsv = toAnkiTsvEnriched(target);
   downloadText(`日语生词本_Anki全量_${stamp()}.txt`, tsv, 'text/tab-separated-values;charset=utf-8');
 });
 
 $('btn-export-md').addEventListener('click', () => {
-  const md = toMarkdown(list);
+  const target = exportTargetList();
+  const md = toMarkdown(target);
   downloadText(`日语生词本_${stamp()}.md`, md, 'text/markdown;charset=utf-8');
 });
 
-// 1.5.1：AnkiConnect 一键同步——整本词表推到 Anki 桌面端「日语生词本」牌组
-// （Anki 需开启 AnkiConnect 插件，码 2055492159；重复卡由 allowDuplicate:false 挡下）
+// 1.5.1/v2.0：AnkiConnect 一键同步——升级为 JP-Mining-v2 富模板 + 自动上传原声切片（storeMediaFile）
 $('btn-export-anki-connect').addEventListener('click', async () => {
-  if (!list.length) {
-    toast('生词本是空的，先收藏几个词再同步');
+  const target = exportTargetList();
+  if (!target.length) {
+    toast('当前没有可同步的词，先收藏几个词或取消筛选再同步');
     return;
   }
-  toast('⇄ 正在推送到 Anki…');
-  const r = await ankiConnectPush(list, '日语生词本');
+  toast(`⇄ 正在推送 ${target.length} 词到 Anki（JP-Mining-v2）…`);
+  const r = await ankiConnectPush(target, '日语生词本', {
+    useMiningModel: true,
+    resolveAudioClip: fetchClipUrl,
+  });
   if (r && r.error) {
     toast(`⚠️ 同步失败：${r.error}`);
     return;
@@ -2395,11 +2641,31 @@ document.addEventListener('keydown', (e) => {
     undoGrade();
     return;
   }
-  // 1.6.4 v：复习视图播放当前卡的真人原声切片（无切片/播放失败自动回退 TTS 朗读）
-  if (inReview && (e.key === 'v' || e.key === 'V') && !typingInField() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  // 1.6.4/v2.0 R / V：复习视图重播当前卡原声切片 / 神经网络 TTS
+  if (inReview && (e.key === 'v' || e.key === 'V' || e.key === 'r' || e.key === 'R') && !typingInField() && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
     const item = reviewQueue[reviewIndex];
-    if (item) speakWithClip(item, item.word);
+    if (item) speakWithClip(item, item.word, { kana: item.kana });
+    return;
+  }
+  // v2.0 S：复习视图慢速 0.75x 朗读
+  if (inReview && (e.key === 's' || e.key === 'S') && !typingInField() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    const item = reviewQueue[reviewIndex];
+    if (item) speakWithClip(item, item.word, { slow: true, rate: 0.75, kana: item.kana });
+    return;
+  }
+  // v2.0 M：复习视图一键标已掌握并跳过
+  if (inReview && (e.key === 'm' || e.key === 'M') && !typingInField() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    masterCurrentReviewCard();
+    return;
+  }
+  // v2.0 E：复习视图翻面后展开/收起渐进披露详情抽屉
+  if (inReview && flipped && (e.key === 'e' || e.key === 'E') && !typingInField() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    const det = $('rv-more-details');
+    if (det) det.open = !det.open;
     return;
   }
   // 1.6.2 首页生词本列表键盘导航（主列表在 home 视图；browse 是语法库不受影响）：
@@ -2429,16 +2695,18 @@ document.addEventListener('keydown', (e) => {
       masterCursorRow();
       return;
     }
-    // 1.6.3 t：给选中行打标签（行未展开先展开，再在标签区呼出内联输入框）
+    // 1.6.3/v2.0 修复 t：给选中行打标签（若行未展开先自动展开，再呼出内联输入框）
     if (e.key === 't' && cursorId) {
       e.preventDefault();
+      const rowEl = document.querySelector('#list .row[data-id="' + cssEscapeToken(cursorId) + '"]');
+      if (rowEl && !expandedRows.has(cursorId)) toggleRow(rowEl);
       openTagInput(cursorId);
       return;
     }
   }
   if (e.key === 'Escape' && !typingInField()) {
     if (inReview) exitReview();
-    else if (['browse', 'stats', 'picker', 'decks', 'practice', 'radar'].includes(viewNow)) setView('home');
+    else if (['browse', 'stats', 'picker', 'decks', 'practice', 'radar', 'transcript'].includes(viewNow)) setView('home');
     return;
   }
   if ((e.key === '/' && viewNow === 'home' && !typingInField()) ||
@@ -2480,6 +2748,8 @@ let onChangedTimer = null;
 let onStatsTimer = null;
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.jpVocab) {
+    // v2.0 撤销刚落账后的 600ms 内跳过旧镜像回刷，避免覆盖正在生效的 REVIEW_UNDO
+    if (viewNow === 'review' && Date.now() - lastUndoAt < 600) return;
     clearTimeout(onChangedTimer);
     onChangedTimer = setTimeout(() => {
       if (viewNow === 'review') refreshData(); // 复习中免列表重建（1.4.8）
@@ -3942,10 +4212,12 @@ if (typeof globalThis !== 'undefined') {
     const fit = fitRecord && typeof fitRecord === 'object' && !Array.isArray(fitRecord) ? fitRecord : null;
     const scalarRaw = Number(fit && fit.retentionScalar);
     const scalar = Number.isFinite(scalarRaw) && scalarRaw > 0 ? Math.min(3, Math.max(0.3, scalarRaw)) : 1;
-    const rows = Array.isArray(vocabEntries) ? vocabEntries
+    const rawRows = Array.isArray(vocabEntries) ? vocabEntries
       : (vocabEntries && typeof vocabEntries === 'object'
         ? Object.keys(vocabEntries).reduce((acc, k) => (Array.isArray(vocabEntries[k]) ? acc.concat(vocabEntries[k]) : acc), [])
         : []);
+    // v2.0 修复：16 桶物理存储行形态为 { s: seq, it: vocabItem }，读取前统一解包 .it
+    const rows = rawRows.map((r) => (r && typeof r === 'object' && r.it && typeof r.it === 'object' && !Array.isArray(r.it) ? r.it : r));
     const valid = rows.filter((e) => e && typeof e === 'object' &&
       (Number(e.reviews) || 0) >= 1 && Number.isFinite(Number(e.s)) && Number(e.s) > 0);
     const tracked = valid.length;
@@ -4003,7 +4275,11 @@ if (typeof globalThis !== 'undefined') {
       const data = await storage.get(keys);
       const rows = [];
       for (const k of FSRS_VOCAB_BUCKET_KEYS) {
-        if (data && Array.isArray(data[k])) rows.push(...data[k]);
+        if (data && Array.isArray(data[k])) {
+          for (const row of data[k]) {
+            rows.push(row && typeof row === 'object' && row.it && typeof row.it === 'object' && !Array.isArray(row.it) ? row.it : row);
+          }
+        }
       }
       const fit = data && data[FSRS_FIT_STORAGE_KEY] && typeof data[FSRS_FIT_STORAGE_KEY] === 'object'
         ? data[FSRS_FIT_STORAGE_KEY] : null;

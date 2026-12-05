@@ -1,4 +1,4 @@
-// 日语划词翻译 - v1.8.0（Round 30）：16kHz 单声道 PCM 重采样 AudioWorklet 处理器
+// 日语划词翻译 - v2.0.0（Round 30）：16kHz 单声道 PCM 重采样 AudioWorklet 处理器
 // 职责：
 //   1. 将浏览器 AudioContext 输入流（通常 48kHz / 44.1kHz 双声道）实时下混为单声道并线性插值重采样至 16,000 Hz；
 //   2. 以 200ms（3,200 样本 @ 16kHz）为帧粒度计算 RMS 能量与人声频段（~300Hz–3400Hz）能量占比；

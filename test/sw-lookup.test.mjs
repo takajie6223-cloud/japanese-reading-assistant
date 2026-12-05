@@ -59,7 +59,9 @@ const FIX = {
       ['菅義偉', 'すがよしひで', '人名', 'Suga Yoshihide'], // 中文类别透传 + 罗马字副标注
     ],
   },
+  'jmdict-names-2.json': { v: 'test', n: 0, e: [] }, // 开源版双分片专名表（part 2）
   'names-kana.json': { v: 'test', n: 1, e: [['すがよしひで', 'すがよしひで', '菅義偉']] },
+  'names-kana-2.json': { v: 'test', n: 0, e: [] }, // 开源版双分片假名专名表（part 2）
   'reverse-full.json': { v: 'test', m: { 默契: ['阿吽の呼吸'] } },
   'kanji.json': {
     v: 'test',

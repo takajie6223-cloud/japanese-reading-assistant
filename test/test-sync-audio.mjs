@@ -56,7 +56,7 @@
 // 端到端 + 门禁脚本 SSOT 活体校验 + verifyPreDeliveryScriptHygiene 升版（9421~9428 扫描 / 9429 期望）
 // + REQUIRED 28 项 + SW ≤6,545 净零基线守卫。
 // 用法：node test/test-sync-audio.mjs
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -196,8 +196,10 @@ const OPTIONS_JS_SRC = readFileSync(path.join(ROOT, 'src/options/options.js'), '
 const OPTIONS_HTML_SRC = readFileSync(path.join(ROOT, 'src/options/options.html'), 'utf8');
 const POPUP_HTML_SRC = readFileSync(path.join(ROOT, 'src/popup/popup.html'), 'utf8');
 const POPUP_JS_SRC = readFileSync(path.join(ROOT, 'src/popup/popup.js'), 'utf8');
-// Round28（§2.4 冻结契约 5）：交卷门禁脚本源码（verifyPreDeliveryScriptHygiene 卫生自检输入）
-const GATE_SRC = readFileSync(path.join(ROOT, 'scripts/pre-delivery-check.mjs'), 'utf8');
+// Round28（§2.4 冻结契约 5）：交卷门禁脚本源码（开源仓已剥离内部 scripts/ 时按存在性守卫）
+const GATE_PATH = path.join(ROOT, 'scripts/pre-delivery-check.mjs');
+const HAS_GATE_SRC = existsSync(GATE_PATH);
+const GATE_SRC = HAS_GATE_SRC ? readFileSync(GATE_PATH, 'utf8') : '';
 const MANIFEST = JSON.parse(readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
 const t0 = Date.now();
 
@@ -394,7 +396,7 @@ console.log('test-sync-audio：UPDATE_VOCAB / 墓碑 / 原声分桶 / 增量同�
 
 // —— ⓪ manifest v1.7.0 结构（Round20 版本位升级；v1.6.9 权限/注入结构零回归）——
 {
-  ok(MANIFEST.version === '1.8.0', 'manifest version = 1.8.0（Round30 冻结契约版本位）');
+  ok(MANIFEST.version === '2.0.0', 'manifest version = 2.0.0（Round30 冻结契约版本位）');
   ok(!MANIFEST.version.startsWith('1.6.7') && MANIFEST.version > '1.6.7', '版本号已由 1.6.7 基线升级（1.7.0 > 1.6.7）');
   const perms = MANIFEST.permissions;
   ok(Array.isArray(perms) && perms.includes('offscreen') && perms.includes('tabCapture'),
@@ -4587,8 +4589,8 @@ const r17AlarmHandler = alarmHandlers[alarmHandlers.length - 1];
   // 1. 冻结常量与类型
   ok(SW_PERF_MAX_SAMPLES === 50 && DICT_CORE.SW_PERF_MAX_SAMPLES === 50,
     'SW_PERF_MAX_SAMPLES = 50（§2.1 冻结常量，双实现一致）');
-  ok(DICT_CORE_VERSION === '1.8.0' && DICT_CORE.DICT_CORE_VERSION === '1.8.0',
-    'DICT_CORE_VERSION = "1.8.0"（§2.1 冻结常量，双实现一致，Round30 版本位）');
+  ok(DICT_CORE_VERSION === '2.0.0' && DICT_CORE.DICT_CORE_VERSION === '2.0.0',
+    'DICT_CORE_VERSION = "2.0.0"（§2.1 冻结常量，双实现一致，Round30 版本位）');
 
   // 2. 空输入与非法输入容错（7 键逐字冻结全 0 兜底）
   const emptyRes = computeSwPerfTelemetrySummary(null);
@@ -4687,12 +4689,12 @@ const r17AlarmHandler = alarmHandlers[alarmHandlers.length - 1];
     && JSON.stringify(RELEASE_REQUIRED_ZIP_ENTRIES) === JSON.stringify(['manifest.json', 'src/', 'icons/', 'README.md']),
     'RELEASE_REQUIRED_ZIP_ENTRIES 冻结 4 项（manifest.json/src//icons//README.md）');
 
-  // 2. 权威合法快照元数据校验（version 随 Round30 DICT_CORE_VERSION 联动升至 1.8.0；zip/tar 命名契约同步升至 Round30 冻结口径）
+  // 2. 权威合法快照元数据校验（version 随 Round30 DICT_CORE_VERSION 联动升至 2.0.0；zip/tar 命名契约同步升至 Round30 冻结口径）
   const validSnapshot = {
-    version: '1.8.0',
-    zipFileName: 'japanese-popup-translator-v1.8.0.zip',
+    version: '2.0.0',
+    zipFileName: 'japanese-popup-translator-v2.0.0.zip',
     zipSizeBytes: 2 * 1024 * 1024, // 2MB > 1MB
-    tarFileName: 'jp-translator-v1.8.0-round30-20261118-123456.tar.gz',
+    tarFileName: 'jp-translator-v2.0.0-round30-20261118-123456.tar.gz',
     tarSizeBytes: 50 * 1024 * 1024, // 50MB > 10MB
     zipEntries: ['manifest.json', 'src/background/service-worker.js', 'icons/icon128.png', 'README.md'],
   };
@@ -4706,7 +4708,7 @@ const r17AlarmHandler = alarmHandlers[alarmHandlers.length - 1];
   // 3. 版本号不匹配拦截
   const badVerRes = validateReleaseSnapshotArtifacts({ ...validSnapshot, version: '1.7.2' });
   ok(badVerRes.ok === false && badVerRes.versionMatched === false && badVerRes.errors.some((e) => e.indexOf('version') >= 0),
-    '版本号非 1.8.0 严格拦截（versionMatched:false）');
+    '版本号非 2.0.0 严格拦截（versionMatched:false）');
 
   // 4. zip 文件名不匹配拦截
   const badZipName = validateReleaseSnapshotArtifacts({ ...validSnapshot, zipFileName: 'japanese-translator.zip' });
@@ -4746,10 +4748,10 @@ const r17AlarmHandler = alarmHandlers[alarmHandlers.length - 1];
 
   // 10. zipEntries 缺省时不触发条目校验（向后兼容纯元数据模式）
   const noEntries = validateReleaseSnapshotArtifacts({
-    version: '1.8.0',
-    zipFileName: 'japanese-popup-translator-v1.8.0.zip',
+    version: '2.0.0',
+    zipFileName: 'japanese-popup-translator-v2.0.0.zip',
     zipSizeBytes: 2 * 1024 * 1024,
-    tarFileName: 'jp-translator-v1.8.0-round30-20261118-123456.tar.gz',
+    tarFileName: 'jp-translator-v2.0.0-round30-20261118-123456.tar.gz',
     tarSizeBytes: 20 * 1024 * 1024,
   });
   ok(noEntries.ok === true && noEntries.errors.length === 0,
@@ -4773,11 +4775,11 @@ const r17AlarmHandler = alarmHandlers[alarmHandlers.length - 1];
   // 13. 严格正则检验：带真实时间戳格式的 tarFileName 放行与非数字拦截
   const regexTarMeta = {
     ...validSnapshot,
-    tarFileName: 'jp-translator-v1.8.0-round30-20261118-055705.tar.gz',
+    tarFileName: 'jp-translator-v2.0.0-round30-20261118-055705.tar.gz',
   };
   const regexTarRes = validateReleaseSnapshotArtifacts(regexTarMeta);
   ok(regexTarRes.ok === true && regexTarRes.tarValid === true,
-    '符合正则 jp-translator-v1.8.0-round30-YYYYMMDD-HHMMSS.tar.gz 的备份包放行');
+    '符合正则 jp-translator-v2.0.0-round30-YYYYMMDD-HHMMSS.tar.gz 的备份包放行');
   const nonDigitTar = validateReleaseSnapshotArtifacts({
     ...validSnapshot,
     tarFileName: 'jp-translator-v1.7.5-round25-abcdefgh-ijklmn.tar.gz',
@@ -4801,8 +4803,8 @@ const r17AlarmHandler = alarmHandlers[alarmHandlers.length - 1];
 
   // 1. 基础消息响应
   const pRep = await perfSend({ type: 'GET_SW_PERF_METRICS' });
-  ok(pRep && pRep.ok === true && pRep.version === '1.8.0',
-    'GET_SW_PERF_METRICS：ok:true 且 version === "1.8.0"（dict-core DICT_CORE_VERSION 联动）');
+  ok(pRep && pRep.ok === true && pRep.version === '2.0.0',
+    'GET_SW_PERF_METRICS：ok:true 且 version === "2.0.0"（dict-core DICT_CORE_VERSION 联动）');
   ok(Object.keys(pRep).sort().join() === 'avgShardLoadMs,cacheHitRate,ok,p95BatchSaveMs,shardSampleCount,swPhysicalLines,timestamp,version',
     'GET_SW_PERF_METRICS 响应载荷 8 键逐字冻结契约（§2.3(1) Track A）');
   ok(typeof pRep.swPhysicalLines === 'number' && pRep.swPhysicalLines <= 7000 && pRep.swPhysicalLines > 0,
@@ -4910,7 +4912,7 @@ const r17AlarmHandler = alarmHandlers[alarmHandlers.length - 1];
             ? async () => { throw new Error('SW unreachable'); }
             : async (msg) => {
               if (msg && msg.type === 'GET_SW_PERF_METRICS') return o.swReply || {
-                ok: true, version: '1.8.0',
+                ok: true, version: '2.0.0',
                 shardSampleCount: 15, avgShardLoadMs: 14.5,
                 p95BatchSaveMs: 65.2, cacheHitRate: 0.885,
                 swPhysicalLines: 6981, timestamp: Date.now(),
@@ -4942,8 +4944,8 @@ const r17AlarmHandler = alarmHandlers[alarmHandlers.length - 1];
     && typeof A22.G.swPerfMetricsStatus === 'function',
     '__JP_OPTIONS_BATCH_DIAG__ 挂载 runSwPerfDiagnostics / renderSwPerfMetricsResult / swPerfMetricsStatus');
   const repA22 = await A22.G.runSwPerfDiagnostics();
-  ok(repA22 && repA22.ok === true && repA22.viaMessage === true && repA22.version === '1.8.0',
-    'runSwPerfDiagnostics（端点可达）：ok:true + viaMessage:true + version 1.8.0');
+  ok(repA22 && repA22.ok === true && repA22.viaMessage === true && repA22.version === '2.0.0',
+    'runSwPerfDiagnostics（端点可达）：ok:true + viaMessage:true + version 2.0.0');
   const statusA22 = A22.doc22.getElementById('sw-perf-metrics-status');
   const boxA22 = A22.doc22.getElementById('sw-perf-metrics-result');
   ok(statusA22.textContent.indexOf('SW 遥测采集完成') >= 0 && statusA22.className.indexOf('err') < 0,
@@ -4989,7 +4991,7 @@ const r17AlarmHandler = alarmHandlers[alarmHandlers.length - 1];
     'renderSwPerfMetricsResult 失败载荷正确回显错误信息');
   const twoArgDoc = mkDoc22();
   A22.G.renderSwPerfMetricsResult(twoArgDoc, {
-    ok: true, version: '1.8.0', shardSampleCount: 1, avgShardLoadMs: 5, p95BatchSaveMs: 10, cacheHitRate: 1, swPhysicalLines: 6557, timestamp: Date.now()
+    ok: true, version: '2.0.0', shardSampleCount: 1, avgShardLoadMs: 5, p95BatchSaveMs: 10, cacheHitRate: 1, swPhysicalLines: 6557, timestamp: Date.now()
   });
   ok(twoArgDoc.getElementById('sw-perf-metrics-result').children.length > 0,
     'renderSwPerfMetricsResult 支持 (doc, payload) 双参重载安全渲染');
@@ -5000,9 +5002,9 @@ const r17AlarmHandler = alarmHandlers[alarmHandlers.length - 1];
 // —— R23-① SW_PERF_SNAPSHOT_VERSION / MISTAKE_GOV_SORT_MODES / EXPORT_LIB_VERSION 冻结常量 + buildMistakeGovernanceSummary ——
 {
   // 1. 冻结常量（双实现一致）
-  ok(SW_PERF_SNAPSHOT_VERSION === '1.8.0' && DICT_CORE.SW_PERF_SNAPSHOT_VERSION === '1.8.0'
-    && EXPORT_LIB_VERSION === '1.8.0' && DICT_CORE.EXPORT_LIB_VERSION === '1.8.0',
-    'SW_PERF_SNAPSHOT_VERSION / EXPORT_LIB_VERSION = "1.8.0"（§2.3 Track A 冻结常量，双实现一致）');
+  ok(SW_PERF_SNAPSHOT_VERSION === '2.0.0' && DICT_CORE.SW_PERF_SNAPSHOT_VERSION === '2.0.0'
+    && EXPORT_LIB_VERSION === '2.0.0' && DICT_CORE.EXPORT_LIB_VERSION === '2.0.0',
+    'SW_PERF_SNAPSHOT_VERSION / EXPORT_LIB_VERSION = "2.0.0"（§2.3 Track A 冻结常量，双实现一致）');
   ok(Array.isArray(MISTAKE_GOV_SORT_MODES) && Object.isFrozen(MISTAKE_GOV_SORT_MODES)
     && MISTAKE_GOV_SORT_MODES.length === 3
     && JSON.stringify(MISTAKE_GOV_SORT_MODES) === JSON.stringify(['wrongCount_desc', 'lastWrongAt_desc', 'word_asc'])
@@ -5152,7 +5154,7 @@ const r17AlarmHandler = alarmHandlers[alarmHandlers.length - 1];
 {
   // 1. 全绿向量（§4 门槛：Round30 升版 Node 5560 + E2E 450 = 6010，快照双通过）
   const fullGreen = {
-    manifestVersion: '1.8.0',
+    manifestVersion: '2.0.0',
     nodeAssertions: 5560,
     e2eAssertions: 450,
     failCount: 0,
@@ -5221,8 +5223,8 @@ const r17AlarmHandler = alarmHandlers[alarmHandlers.length - 1];
   ok(n2Rep && Object.keys(n2Rep).sort().join()
     === 'avgShardLoadMs,cacheHitRate,ok,p95BatchSaveMs,shardSampleCount,swPhysicalLines,timestamp,version',
     'N2 核验：GET_SW_PERF_METRICS 响应 8 键逐字冻结（§2.2 Round23）');
-  ok(n2Rep.version === '1.8.0' && !('cacheHitRatePercent' in n2Rep) && !('cacheHits' in n2Rep) && !('cacheMisses' in n2Rep),
-    'N2 核验：version = 1.8.0 且无 cacheHitRatePercent / cacheHits / cacheMisses 草稿错误键');
+  ok(n2Rep.version === '2.0.0' && !('cacheHitRatePercent' in n2Rep) && !('cacheHits' in n2Rep) && !('cacheMisses' in n2Rep),
+    'N2 核验：version = 2.0.0 且无 cacheHitRatePercent / cacheHits / cacheMisses 草稿错误键');
   ok(n2Rep.swPhysicalLines === 6424,
     `N2 核验：swPhysicalLines = ${n2Rep.swPhysicalLines}（本沙箱 fetch 读不到 SW 自身源码 → SW_PHYSICAL_LINES_BASELINE 兜底口径；真实 6,448 行由 sw-load.test.js 实测冻结）`);
 
@@ -5475,13 +5477,13 @@ async function runRound24TrackA() {
   const rOf = (elapsedDays, stability) => Math.pow(1 + (19 / 81) * (elapsedDays / stability), -0.5);
 
   // —— R24-①(a) 版本位：manifest + 三版本常量双实现（dict-core require 面 ↔ export.js ESM import 面）——
-  ok(MANIFEST.version === '1.8.0', 'R30 版本位：manifest.json version = 1.8.0（Round30 联动升版）');
-  ok(DICT_CORE_VERSION === '1.8.0' && DICT_CORE.DICT_CORE_VERSION === '1.8.0',
-    'R30 版本位：DICT_CORE_VERSION = "1.8.0"（ESM import 面 ↔ dict-core require 面两路一致）');
-  ok(SW_PERF_SNAPSHOT_VERSION === '1.8.0' && DICT_CORE.SW_PERF_SNAPSHOT_VERSION === '1.8.0',
-    'R30 版本位：SW_PERF_SNAPSHOT_VERSION = "1.8.0"（双实现一致）');
-  ok(EXPORT_LIB_VERSION === '1.8.0' && DICT_CORE.EXPORT_LIB_VERSION === '1.8.0',
-    'R30 版本位：EXPORT_LIB_VERSION = "1.8.0"（双实现一致）');
+  ok(MANIFEST.version === '2.0.0', 'R30 版本位：manifest.json version = 2.0.0（Round30 联动升版）');
+  ok(DICT_CORE_VERSION === '2.0.0' && DICT_CORE.DICT_CORE_VERSION === '2.0.0',
+    'R30 版本位：DICT_CORE_VERSION = "2.0.0"（ESM import 面 ↔ dict-core require 面两路一致）');
+  ok(SW_PERF_SNAPSHOT_VERSION === '2.0.0' && DICT_CORE.SW_PERF_SNAPSHOT_VERSION === '2.0.0',
+    'R30 版本位：SW_PERF_SNAPSHOT_VERSION = "2.0.0"（双实现一致）');
+  ok(EXPORT_LIB_VERSION === '2.0.0' && DICT_CORE.EXPORT_LIB_VERSION === '2.0.0',
+    'R30 版本位：EXPORT_LIB_VERSION = "2.0.0"（双实现一致）');
 
   // —— R24-②(b) formatBytesMb 向量组 + 双实现对拍 ——
   ok(formatBytesMb(1) === '0.00 MiB' && DICT_CORE.formatBytesMb(1) === '0.00 MiB',
@@ -5608,7 +5610,7 @@ async function runRound24TrackA() {
   ok(Object.keys(met4).join(',') === 'ok,version,totalTracked,dueCount,highRiskCount,avgStability,avgDifficulty,avgRetrievability,jlptRiskBreakdown,timestamp',
     'R24 指标 10 键键序逐字冻结');
   ok(Object.isFrozen(met4) === true, 'R24 指标输出 Object.freeze 冻结（键序冻结验证）');
-  ok(met4.ok === true && met4.version === '1.8.0' && met4.totalTracked === 4 && met4.dueCount === 1 && met4.highRiskCount === 3,
+  ok(met4.ok === true && met4.version === '2.0.0' && met4.totalTracked === 4 && met4.dueCount === 1 && met4.highRiskCount === 3,
     'R24 指标手算：ok/version/在册 4/到期 1（指标丙）/高危 3（甲 0.825·丙 0·丁 0.825 <0.9）');
   ok(met4.avgStability === 4 && met4.avgDifficulty === 5,
     'R24 指标均值手算：avgS=(4+10+1+1)/4=4（缺失按 1）+ avgD=(5+7+3)/3=5（可解析子集）');
@@ -5619,7 +5621,7 @@ async function runRound24TrackA() {
   ok(met4.timestamp === NOW24 && typeof met4.timestamp === 'number',
     'R24 timestamp = 注入 nowMs（1700000000000）');
   const metEmpty = computeFsrsSchedulerMetrics(null, null, { nowMs: NOW24 });
-  ok(metEmpty.ok === true && metEmpty.version === '1.8.0' && metEmpty.totalTracked === 0 && metEmpty.dueCount === 0
+  ok(metEmpty.ok === true && metEmpty.version === '2.0.0' && metEmpty.totalTracked === 0 && metEmpty.dueCount === 0
     && metEmpty.highRiskCount === 0 && metEmpty.avgStability === 0 && metEmpty.avgDifficulty === 0
     && metEmpty.avgRetrievability === 0
     && JSON.stringify(metEmpty.jlptRiskBreakdown) === '{"N1":0,"N2":0,"N3":0,"N4":0,"N5":0,"other":0}'
@@ -5645,7 +5647,7 @@ async function runRound24TrackA() {
     && met8.avgRetrievability === 0.695
     && JSON.stringify(met8.jlptRiskBreakdown) === '{"N1":0,"N2":0,"N3":1,"N4":1,"N5":0,"other":2}',
     'R24 8 词 avgR 手算 0.695 + 风险分布 N3:1/N4:1/other:2');
-  ok(Object.keys(met4.jlptRiskBreakdown).join(',') === 'N1,N2,N3,N4,N5,other' && met8.ok === true && met8.version === '1.8.0',
+  ok(Object.keys(met4.jlptRiskBreakdown).join(',') === 'N1,N2,N3,N4,N5,other' && met8.ok === true && met8.version === '2.0.0',
     'R24 jlptRiskBreakdown 6 键键序冻结 + 8 词向量 ok/version 位');
   ok(Object.isFrozen(met8) === true && Object.isFrozen(metEmpty) === true && Object.isFrozen(metJunk) === true,
     'R24 指标输出 Object.freeze 冻结（8 词/空输入/非法条目三向量全冻结）');
@@ -5670,7 +5672,7 @@ async function runRound24TrackA() {
     'R24 字节双实现对拍：14 组向量（含 NaN/±Infinity/字符串/负数）逐位一致');
 
   // —— R26-⑥(f) validatePreDeliveryGate 1.7.6 / 4493 / 350 / 4843 全边界（Round26 升版口径）——
-  const gateGreen24 = { manifestVersion: '1.8.0', nodeAssertions: 5560, e2eAssertions: 450, failCount: 0, skipCount: 0, zipValid: true, tarValid: true };
+  const gateGreen24 = { manifestVersion: '2.0.0', nodeAssertions: 5560, e2eAssertions: 450, failCount: 0, skipCount: 0, zipValid: true, tarValid: true };
   const gateOk24 = validatePreDeliveryGate(gateGreen24);
   ok(gateOk24.ok === true && gateOk24.totalAssertions === 6010 && gateOk24.errors.length === 0,
     'R26 门禁全绿：5560+450=6010 恰达新版门槛（ok:true + 0 error）');
@@ -5714,8 +5716,8 @@ async function runRound24TrackA() {
     && SW_SRC.slice(SW_SRC.indexOf("GET_FSRS_SCHEDULER_METRICS: async function"), SW_SRC.indexOf("GET_FSRS_SCHEDULER_METRICS: async function") + 600).includes('VBUCKET_PREFIX')
     && SW_SRC.slice(SW_SRC.indexOf("GET_FSRS_SCHEDULER_METRICS: async function"), SW_SRC.indexOf("GET_FSRS_SCHEDULER_METRICS: async function") + 600).includes('jpPracticeMistakeLog'),
     'R25 SW 端点源码契约：GET_FSRS_SCHEDULER_METRICS 分发表项内联 VBUCKET_PREFIX 16 桶与错题本读取');
-  ok(SW_SRC.includes("SW_PERF_VERSION_FALLBACK = '1.8.0'") && SW_SRC.includes('version: SW_PERF_VERSION_FALLBACK'),
-    'R26 SW 端点异常兜底版本位 SW_PERF_VERSION_FALLBACK = "1.8.0" 在场');
+  ok(SW_SRC.includes("SW_PERF_VERSION_FALLBACK = '2.0.0'") && SW_SRC.includes('version: SW_PERF_VERSION_FALLBACK'),
+    'R26 SW 端点异常兜底版本位 SW_PERF_VERSION_FALLBACK = "2.0.0" 在场');
   const swF24 = makeSandbox('swfsrs24');
   await tick(30);
   const B24KEYS = Array.from({ length: 16 }, (_, i) => 'jpVocab_b' + i.toString(16));
@@ -5726,8 +5728,8 @@ async function runRound24TrackA() {
   localArea.store.set('jpVocab_bf', [{ word: '指标丙', jlpt: 'N4' }]);
   localArea.store.set('jpPracticeMistakeLog', [{ word: '指标丁', wrongCount: 3, lastWrongAt: Date.now() - 2 * DAY24, difficulty: 3, jlpt: 'N5' }]);
   const fsResp24 = await swF24.send({ type: 'GET_FSRS_SCHEDULER_METRICS' });
-  ok(fsResp24 && fsResp24.ok === true && fsResp24.version === '1.8.0' && Object.isFrozen(fsResp24),
-    'R26 SW 端点响应：ok:true + version 1.8.0 + Object.freeze 冻结透传');
+  ok(fsResp24 && fsResp24.ok === true && fsResp24.version === '2.0.0' && Object.isFrozen(fsResp24),
+    'R26 SW 端点响应：ok:true + version 2.0.0 + Object.freeze 冻结透传');
   ok(Object.keys(fsResp24).join(',') === 'ok,version,totalTracked,dueCount,highRiskCount,avgStability,avgDifficulty,avgRetrievability,jlptRiskBreakdown,timestamp',
     'R24 SW 端点响应 10 键键序逐字冻结');
   ok(fsResp24.totalTracked === 4 && fsResp24.dueCount === 1 && fsResp24.highRiskCount === 3,
@@ -5743,16 +5745,16 @@ async function runRound24TrackA() {
   // 精确触发端点 catch 兜底路径（响应带 version SW_PERF_VERSION_FALLBACK）
   vm.runInContext('globalThis.__DC24_SAVED__ = globalThis.__JP_DICT_CORE__; globalThis.__JP_DICT_CORE__ = Object.assign({}, globalThis.__DC24_SAVED__, { computeFsrsSchedulerMetrics: null });', swF24.sandbox);
   const fsErr24 = await swF24.send({ type: 'GET_FSRS_SCHEDULER_METRICS' });
-  ok(fsErr24 && fsErr24.ok === false && fsErr24.version === '1.8.0' && typeof fsErr24.error === 'string' && fsErr24.error.length > 0,
-    'R26 SW 端点异常路径：dict-core 部分污染 → ok:false + version 1.8.0 兜底 + error 明细');
+  ok(fsErr24 && fsErr24.ok === false && fsErr24.version === '2.0.0' && typeof fsErr24.error === 'string' && fsErr24.error.length > 0,
+    'R26 SW 端点异常路径：dict-core 部分污染 → ok:false + version 2.0.0 兜底 + error 明细');
   vm.runInContext('globalThis.__JP_DICT_CORE__ = globalThis.__DC24_SAVED__;', swF24.sandbox);
   B24KEYS.forEach((k) => localArea.store.set(k, []));
   localArea.store.set('jpPracticeMistakeLog', []);
   const fsEmpty24 = await swF24.send({ type: 'GET_FSRS_SCHEDULER_METRICS' });
-  ok(fsEmpty24 && fsEmpty24.ok === true && fsEmpty24.version === '1.8.0' && fsEmpty24.totalTracked === 0
+  ok(fsEmpty24 && fsEmpty24.ok === true && fsEmpty24.version === '2.0.0' && fsEmpty24.totalTracked === 0
     && fsEmpty24.dueCount === 0 && fsEmpty24.highRiskCount === 0 && fsEmpty24.avgStability === 0
     && JSON.stringify(fsEmpty24.jlptRiskBreakdown) === '{"N1":0,"N2":0,"N3":0,"N4":0,"N5":0,"other":0}',
-    'R26 SW 端点空库：全 0 合法结构（ok 仍 true，version 1.8.0）');
+    'R26 SW 端点空库：全 0 合法结构（ok 仍 true，version 2.0.0）');
 
   // —— R24-⑧(h) Options FSRS 记忆看板控制器（#fsrs-scheduler-section + __JP_OPTIONS_FSRS_SCHEDULER__）——
   const FSRS_HTML_POS = OPTIONS_HTML_SRC.indexOf('id="fsrs-scheduler-section"');
@@ -5956,7 +5958,7 @@ async function runRound24TrackA() {
     dictCore: DICT_CORE,
     document: fsDoc24,
   });
-  ok(lfLoad24 && lfLoad24.metrics && lfLoad24.metrics.ok === true && lfLoad24.metrics.version === '1.8.0'
+  ok(lfLoad24 && lfLoad24.metrics && lfLoad24.metrics.ok === true && lfLoad24.metrics.version === '2.0.0'
     && lfLoad24.metrics.totalTracked === 4 && lfLoad24.metrics.dueCount === 1 && lfLoad24.metrics.highRiskCount === 3,
     'R25 看板装载（端点失败）：dict-core computeFsrsSchedulerMetrics 本地回退（手算 4/1/3 一致）');
   ok(fsDoc24.getElementById('fsrs-scheduler-status').textContent.indexOf('数据来源：本地回退') >= 0
@@ -6009,11 +6011,11 @@ async function runRound25TrackA() {
   const DC_R25 = DICT_CORE; // dict-core require 面
 
   // —— R25-① 版本位与冻结常量（双实现一致 + manifest 对齐）——
-  ok(MANIFEST.version === '1.8.0' && DICT_CORE_VERSION === '1.8.0' && DC_R25.DICT_CORE_VERSION === '1.8.0',
-    'R30 版本位：manifest ↔ DICT_CORE_VERSION 双实现三方对齐 1.8.0');
-  ok(SW_PERF_SNAPSHOT_VERSION === '1.8.0' && DC_R25.SW_PERF_SNAPSHOT_VERSION === '1.8.0'
-    && EXPORT_LIB_VERSION === '1.8.0' && DC_R25.EXPORT_LIB_VERSION === '1.8.0',
-    'R30 版本位：SW_PERF_SNAPSHOT_VERSION / EXPORT_LIB_VERSION 双实现一致 1.8.0');
+  ok(MANIFEST.version === '2.0.0' && DICT_CORE_VERSION === '2.0.0' && DC_R25.DICT_CORE_VERSION === '2.0.0',
+    'R30 版本位：manifest ↔ DICT_CORE_VERSION 双实现三方对齐 2.0.0');
+  ok(SW_PERF_SNAPSHOT_VERSION === '2.0.0' && DC_R25.SW_PERF_SNAPSHOT_VERSION === '2.0.0'
+    && EXPORT_LIB_VERSION === '2.0.0' && DC_R25.EXPORT_LIB_VERSION === '2.0.0',
+    'R30 版本位：SW_PERF_SNAPSHOT_VERSION / EXPORT_LIB_VERSION 双实现一致 2.0.0');
   ok(SW_MAX_ALLOWED_PHYSICAL_LINES === 6600 && DC_R25.SW_MAX_ALLOWED_PHYSICAL_LINES === 6600,
     'R25 冻结常量：SW_MAX_ALLOWED_PHYSICAL_LINES = 6600（双实现一致收口）');
   ok(DICT_CORE_REQUIRED_FUNCTIONS.length === 28 && DICT_CORE_REQUIRED_FUNCTIONS.includes('resolveSwRouterAction')
@@ -6022,11 +6024,11 @@ async function runRound25TrackA() {
     && JSON.stringify(Array.from(DICT_CORE.DICT_CORE_REQUIRED_FUNCTIONS)) === JSON.stringify(Array.from(DICT_CORE_REQUIRED_FUNCTIONS)),
     'R26 冻结清单：REQUIRED_FUNCTIONS 25 项（双实现一致 + Round26~28 追加冻结顺序）');
   const swSrcR25 = SW_SRC;
-  ok(swSrcR25.includes("SW_PERF_VERSION_FALLBACK = '1.8.0'") && swSrcR25.includes('SW_ROUTER_HANDLERS')
+  ok(swSrcR25.includes("SW_PERF_VERSION_FALLBACK = '2.0.0'") && swSrcR25.includes('SW_ROUTER_HANDLERS')
     && swSrcR25.includes('resolveSwRouterAction') && swSrcR25.includes('sanitizeVocabPatchPayload')
     && swSrcR25.includes('GET_SYNC_STATUS') && swSrcR25.includes('TRIGGER_SYNC_RETRY')
     && swSrcR25.includes('RESOLVE_SYNC_CONFLICT') && swSrcR25.includes('GET_SYNC_TELEMETRY'),
-    'R26 SW 源码契约：版本兜底 1.8.0 + 表驱动分发（SW_ROUTER_HANDLERS）+ 四同步端点消费面在场');
+    'R26 SW 源码契约：版本兜底 2.0.0 + 表驱动分发（SW_ROUTER_HANDLERS）+ 四同步端点消费面在场');
   ok((swSrcR25.split('\n').length - 1) > 0 && (swSrcR25.split('\n').length - 1) <= 6550,
     'R30 SW 物理行数低于门禁 6,550（wc -l 口径，目标 ≤6,545 / 红线 ≤6,600）');
 
@@ -6352,10 +6354,10 @@ async function runRound26TrackA() {
   const NOW26 = 1700000000000;
 
   // —— R26-① 冻结常量与版本位 ——
-  ok(MANIFEST.version === '1.8.0' && DICT_CORE_VERSION === '1.8.0' && DC26.DICT_CORE_VERSION === '1.8.0'
-    && SW_PERF_SNAPSHOT_VERSION === '1.8.0' && EXPORT_LIB_VERSION === '1.8.0'
-    && DC26.SW_PERF_SNAPSHOT_VERSION === '1.8.0' && DC26.EXPORT_LIB_VERSION === '1.8.0',
-    'R30 版本位：manifest ↔ dict-core ↔ export 三方版本常量全量对齐 1.8.0');
+  ok(MANIFEST.version === '2.0.0' && DICT_CORE_VERSION === '2.0.0' && DC26.DICT_CORE_VERSION === '2.0.0'
+    && SW_PERF_SNAPSHOT_VERSION === '2.0.0' && EXPORT_LIB_VERSION === '2.0.0'
+    && DC26.SW_PERF_SNAPSHOT_VERSION === '2.0.0' && DC26.EXPORT_LIB_VERSION === '2.0.0',
+    'R30 版本位：manifest ↔ dict-core ↔ export 三方版本常量全量对齐 2.0.0');
   ok(JSON.stringify(SYNC_RETRY_STATE_MACHINE_STATES) === '["IDLE","SYNCING","BACKOFF_WAIT","CONFLICT_PENDING","FAILED_EXHAUSTED"]'
     && Object.isFrozen(SYNC_RETRY_STATE_MACHINE_STATES) && SYNC_RETRY_MAX_ATTEMPTS === 5
     && SYNC_BACKOFF_BASE_MS === 1000 && SYNC_BACKOFF_MAX_MS === 300000
@@ -6570,9 +6572,9 @@ async function runRound26TrackA() {
 
   // —— R26-⑧ buildSyncStatusSnapshot：badgeState 四态映射 + health ——
   const ssIdle26 = buildSyncStatusSnapshot({ retry: null, conflicts: [], logs: [], schedule: { lastSyncAt: NOW26, lastSyncStatus: 'success' }, nowMs: NOW26 });
-  ok(ssIdle26.ok === true && ssIdle26.version === '1.8.0' && ssIdle26.state === 'IDLE' && ssIdle26.badgeState === 'is-synced' && ssIdle26.health === 'healthy'
+  ok(ssIdle26.ok === true && ssIdle26.version === '2.0.0' && ssIdle26.state === 'IDLE' && ssIdle26.badgeState === 'is-synced' && ssIdle26.health === 'healthy'
     && ssIdle26.lastSyncAt === NOW26 && ssIdle26.backoffRemainingMs === 0 && ssIdle26.pendingConflictCount === 0,
-    'R26 状态快照空库：ok + version 1.8.0 + badgeState is-synced + health healthy（Track B 三舱胶囊消费契约）');
+    'R26 状态快照空库：ok + version 2.0.0 + badgeState is-synced + health healthy（Track B 三舱胶囊消费契约）');
   const badgeVecs26 = [
     [{ state: 'SYNCING', updatedAt: NOW26, attempt: 0 }, [], [], 'is-syncing', 'healthy'],
     [{ state: 'CONFLICT_PENDING', attempt: 0 }, [{ word: 'w', conflictId: 'c1' }], [], 'is-conflict', 'conflict'],
@@ -6601,7 +6603,7 @@ async function runRound26TrackA() {
     { ok: true, durationMs: 105, timestamp: NOW26 - 100, trigger: 'manual' },
   ];
   const tel26 = buildSyncTelemetrySnapshot({ retry: null, conflicts: [], logs: telLogs26, schedule: {}, nowMs: NOW26 });
-  ok(tel26.ok === true && tel26.version === '1.8.0' && tel26.totalEvents === 5 && tel26.successCount === 4 && tel26.failureCount === 1
+  ok(tel26.ok === true && tel26.version === '2.0.0' && tel26.totalEvents === 5 && tel26.successCount === 4 && tel26.failureCount === 1
     && tel26.successRate === 0.8 && tel26.p95LatencyMs === 2000 && tel26.avgLatencyMs === 480 && tel26.health === 'error' && tel26.lastErrorAt === NOW26 - 300,
     'R26 遥测聚合：5 事件成功率 0.8 / P95 2000ms（ceil(5×0.95)-1=4 上取整序） / 均值 480ms / 最近失败 → health error');
   ok(Array.isArray(tel26.recentEvents) && tel26.recentEvents.length === 5 && tel26.recentEvents[0].trigger === 'manual' && tel26.recentEvents[0].ok === true,
@@ -6679,8 +6681,8 @@ async function runRound26TrackA() {
   // ⓪ 空库状态快照
   const emptyStatus26 = await send26({ type: 'GET_SYNC_STATUS' });
   ok(emptyStatus26 && emptyStatus26.ok === true && emptyStatus26.state === 'IDLE' && emptyStatus26.badgeState === 'is-synced'
-    && emptyStatus26.version === '1.8.0' && emptyStatus26.pendingConflictCount === 0 && emptyStatus26.queueDepth === 0,
-    'R26 GET_SYNC_STATUS 端到端：空库 → ok + IDLE + is-synced + version 1.8.0（调度/重试态/待决冲突三源装配）');
+    && emptyStatus26.version === '2.0.0' && emptyStatus26.pendingConflictCount === 0 && emptyStatus26.queueDepth === 0,
+    'R26 GET_SYNC_STATUS 端到端：空库 → ok + IDLE + is-synced + version 2.0.0（调度/重试态/待决冲突三源装配）');
   // ① 未配置 WebDAV → TRIGGER_SYNC_RETRY 失败 → BACKOFF_WAIT + 退避闹钟注册
   const trigFail26 = await send26({ type: 'TRIGGER_SYNC_RETRY', force: false });
   ok(trigFail26 && trigFail26.ok === false && trigFail26.retry && trigFail26.retry.state === 'BACKOFF_WAIT' && trigFail26.retry.attempt === 1
@@ -6746,7 +6748,7 @@ async function runRound26TrackA() {
     { ok: false, durationMs: 900, timestamp: Date.now() - 50, trigger: 'manual', error: 'GET HTTP 500' },
   ] });
   const telRep26 = await send26({ type: 'GET_SYNC_TELEMETRY' });
-  ok(telRep26 && telRep26.ok === true && telRep26.version === '1.8.0' && telRep26.totalEvents === 2 && telRep26.successCount === 1
+  ok(telRep26 && telRep26.ok === true && telRep26.version === '2.0.0' && telRep26.totalEvents === 2 && telRep26.successCount === 1
     && telRep26.failureCount === 1 && telRep26.successRate === 0.5 && telRep26.health === 'error' && Array.isArray(telRep26.recentEvents),
     'R26 GET_SYNC_TELEMETRY 端到端：审计日志聚合（2 事件 / 成功率 0.5 / 最近失败 → error）');
   // ⑧ SYNC_MERGE_DELTA 加固前置闸端到端
@@ -6781,10 +6783,10 @@ async function runRound27TrackA() {
     && Object.isFrozen(HLC_FIELD_KEYS) && DICT_CORE.MAX_HLC_DRIFT_MS === 60000
     && JSON.stringify(DICT_CORE.HLC_FIELD_KEYS) === JSON.stringify(HLC_FIELD_KEYS),
     'R27 冻结常量：MAX_HLC_DRIFT_MS=60000 + HLC_FIELD_KEYS 六业务字段白名单（双实现一致）');
-  ok(MANIFEST.version === '1.8.0' && DICT_CORE_VERSION === '1.8.0' && DICT_CORE.DICT_CORE_VERSION === '1.8.0'
-    && EXPORT_LIB_VERSION === '1.8.0' && DICT_CORE.EXPORT_LIB_VERSION === '1.8.0'
-    && SW_PERF_SNAPSHOT_VERSION === '1.8.0' && DICT_CORE.SW_PERF_SNAPSHOT_VERSION === '1.8.0',
-    'R30 版本位：manifest ↔ dict-core ↔ export 四方版本常量全量对齐 1.8.0');
+  ok(MANIFEST.version === '2.0.0' && DICT_CORE_VERSION === '2.0.0' && DICT_CORE.DICT_CORE_VERSION === '2.0.0'
+    && EXPORT_LIB_VERSION === '2.0.0' && DICT_CORE.EXPORT_LIB_VERSION === '2.0.0'
+    && SW_PERF_SNAPSHOT_VERSION === '2.0.0' && DICT_CORE.SW_PERF_SNAPSHOT_VERSION === '2.0.0',
+    'R30 版本位：manifest ↔ dict-core ↔ export 四方版本常量全量对齐 2.0.0');
   ok(DICT_CORE_REQUIRED_FUNCTIONS.length === 28 && DICT_CORE.DICT_CORE_REQUIRED_FUNCTIONS.length === 28
     && typeof advanceHybridLogicalClock === 'function' && typeof compareHlcTimestamps === 'function'
     && typeof mergeFieldVersionVectors === 'function' && typeof verifyWebdavEtagPrecondition === 'function'
@@ -6980,16 +6982,16 @@ async function runRound27TrackA() {
 
   // —— R27-⑦ validateReleaseSnapshotArtifacts O2 残桩扫描 ——
   const snapBase27 = {
-    version: '1.8.0',
-    zipFileName: 'japanese-popup-translator-v1.8.0.zip',
+    version: '2.0.0',
+    zipFileName: 'japanese-popup-translator-v2.0.0.zip',
     zipSizeBytes: 2 * 1024 * 1024,
-    tarFileName: 'jp-translator-v1.8.0-round30-20261118-123456.tar.gz',
+    tarFileName: 'jp-translator-v2.0.0-round30-20261118-123456.tar.gz',
     tarSizeBytes: 50 * 1024 * 1024,
     zipEntries: ['manifest.json', 'src/background/service-worker.js', 'icons/icon128.png', 'README.md'],
   };
   const snapClean27 = validateReleaseSnapshotArtifacts(Object.assign({}, snapBase27, {
     backupDirListings: [
-      { fileName: 'jp-translator-v1.8.0-round30-20261118-123456.tar.gz', sizeBytes: 50 * 1024 * 1024 },
+      { fileName: 'jp-translator-v2.0.0-round30-20261118-123456.tar.gz', sizeBytes: 50 * 1024 * 1024 },
       { fileName: 'notes.txt', sizeBytes: 10 },
     ],
   }));
@@ -6998,7 +7000,7 @@ async function runRound27TrackA() {
   const snapStub27 = validateReleaseSnapshotArtifacts(Object.assign({}, snapBase27, {
     backupDirListings: [
       { fileName: 'jp-translator-v1.7.6-round26-20261117-103647.tar.gz', sizeBytes: 29 },
-      { fileName: 'jp-translator-v1.8.0-round30-20261118-130000.tar.gz.tmp', sizeBytes: 512 },
+      { fileName: 'jp-translator-v2.0.0-round30-20261118-130000.tar.gz.tmp', sizeBytes: 512 },
     ],
   }));
   ok(snapStub27.ok === false && snapStub27.errors.length === 2
@@ -7026,7 +7028,7 @@ async function runRound27TrackA() {
     schedule: { intervalMinutes: 30, syncOnStartup: true, lastSyncAt: 1, lastSyncStatus: 'error' },
     logs: [{ timestamp: NOW27 - 1000, ok: false, error: 'failed to fetch', durationMs: 20, trigger: 'manual' }],
   });
-  ok(stSnap27.ok === true && stSnap27.version === '1.8.0' && stSnap27.status === 'BACKOFF_WAIT'
+  ok(stSnap27.ok === true && stSnap27.version === '2.0.0' && stSnap27.status === 'BACKOFF_WAIT'
     && stSnap27.state === 'BACKOFF_WAIT' && stSnap27.pendingCount === 1 && stSnap27.pendingConflictCount === 1
     && stSnap27.badgeState === 'is-conflict' && stSnap27.health === 'error'
     && stSnap27.dispatchedBy === 'dispatchSyncSwAction' && stSnap27.dispatchedAt === NOW27
@@ -7036,7 +7038,7 @@ async function runRound27TrackA() {
     nowMs: NOW27, nodeId: 'sw', rawRetryState: { state: 'IDLE' }, rawConflicts: [],
     schedule: {}, logs: [{ timestamp: NOW27 - 10, ok: true, durationMs: 50, trigger: 'manual' }],
   });
-  ok(telemSnap27.ok === true && telemSnap27.version === '1.8.0' && telemSnap27.successRate === 1
+  ok(telemSnap27.ok === true && telemSnap27.version === '2.0.0' && telemSnap27.successRate === 1
     && telemSnap27.hlc.indexOf(':0000:sw') > 0 && telemSnap27.dispatchedBy === 'dispatchSyncSwAction',
     'R27 调度 GET_SYNC_TELEMETRY：遥测快照装配 + 包装键注入');
   const blocked27 = dispatchSyncSwAction('TRIGGER_SYNC_RETRY', { force: false }, {
@@ -7121,12 +7123,12 @@ async function runRound27TrackA() {
   const send27 = sw27.send;
   await tick(20);
   const statusRep27 = await send27({ type: 'GET_SYNC_STATUS' });
-  ok(!!statusRep27 && statusRep27.ok === true && statusRep27.version === '1.8.0'
+  ok(!!statusRep27 && statusRep27.ok === true && statusRep27.version === '2.0.0'
     && statusRep27.status === 'IDLE' && statusRep27.pendingCount === 0 && statusRep27.badgeState === 'is-synced'
     && typeof statusRep27.hlc === 'string' && statusRep27.dispatchedBy === 'dispatchSyncSwAction',
-    'R27 SW 端到端 GET_SYNC_STATUS：薄委托 → 快照 + N1 别名键 + HLC 戳（version 1.8.0）');
+    'R27 SW 端到端 GET_SYNC_STATUS：薄委托 → 快照 + N1 别名键 + HLC 戳（version 2.0.0）');
   const telemRep27 = await send27({ type: 'GET_SYNC_TELEMETRY' });
-  ok(!!telemRep27 && telemRep27.ok === true && telemRep27.version === '1.8.0' && typeof telemRep27.successRate === 'number'
+  ok(!!telemRep27 && telemRep27.ok === true && telemRep27.version === '2.0.0' && typeof telemRep27.successRate === 'number'
     && typeof telemRep27.hlc === 'string',
     'R27 SW 端到端 GET_SYNC_TELEMETRY：薄委托 → 遥测快照 + 包装键');
   const logEmpty27 = await send27({ type: 'GET_SYNC_STATUS_LOG' });
@@ -7312,7 +7314,7 @@ async function runRound27TrackA() {
   }
 
   // —— R27-⑪ validatePreDeliveryGate 1.7.9 / 5560 / 450 / 6010 全边界（Round29 升版口径联动）——
-  const gateGreen27 = { manifestVersion: '1.8.0', nodeAssertions: 5560, e2eAssertions: 450, failCount: 0, skipCount: 0, zipValid: true, tarValid: true };
+  const gateGreen27 = { manifestVersion: '2.0.0', nodeAssertions: 5560, e2eAssertions: 450, failCount: 0, skipCount: 0, zipValid: true, tarValid: true };
   const gateOk27 = validatePreDeliveryGate(gateGreen27);
   ok(gateOk27.ok === true && gateOk27.totalAssertions === 6010 && gateOk27.errors.length === 0,
     'R27 门禁全绿：5560+450=6010 恰达新版门槛（ok:true + 0 error）');
@@ -7563,38 +7565,46 @@ async function runRound28TrackA() {
 
   // —— R28-⑥ verifyPreDeliveryScriptHygiene：交卷门禁脚本卫生自检 8 键冻结契约（处置观察项②）——
   {
-    const h6 = verifyPreDeliveryScriptHygiene(GATE_SRC, { nowMs: NOW28 });
-    ok(Object.keys(h6).sort().join() === 'constantsMatched,expectedPort,expectedRound,issues,ok,stalePortMatches,swLimitVerified,tarExcludeVerified',
-      'R28-⑥ 响应 8 键逐字冻结结构（§2.4 冻结契约 5）');
-    ok(h6.expectedPort === 9430 && h6.expectedRound === 30,
-      'R28-⑥ Round30 升版：expectedPort = 9430 + expectedRound = 30（本轮门禁冻结口径缺省值升级）');
-    ok(JSON.stringify(h6.stalePortMatches) === '[]',
-      'R28-⑥ 历史端口 9421~9429 全文零残留（Round30 扫描窗口扩容至 9429，注释与代码同检）');
-    ok(h6.constantsMatched === true,
-      'R28-⑥ 六门禁常量赋值形态全部在位（E2E_PORT 9430 / r30 Profile / 5560 / 450 / 6010）');
-    ok(h6.tarExcludeVerified === true,
-      'R28-⑥ 备份 tar 排除配方 + 45~120MB 防膨胀窗口逻辑在位（裁决三沿用）');
-    ok(h6.swLimitVerified === true,
-      'R28-⑥ SW_MAX_PHYSICAL_LINES = 6550 常量在位且 ≤ 6600 硬红线');
-    ok(h6.ok === true && h6.issues.length === 0,
-      'R28-⑥ 真实门禁脚本卫生自检全绿（ok:true + 零 issues）');
-    // 反例：合成含陈旧端口 + 常量缺失的脚本源
+    if (HAS_GATE_SRC) {
+      const h6 = verifyPreDeliveryScriptHygiene(GATE_SRC, { nowMs: NOW28 });
+      ok(Object.keys(h6).sort().join() === 'constantsMatched,expectedPort,expectedRound,issues,ok,stalePortMatches,swLimitVerified,tarExcludeVerified',
+        'R28-⑥ 响应 8 键逐字冻结结构（§2.4 冻结契约 5）');
+      ok(h6.expectedPort === 9430 && h6.expectedRound === 30,
+        'R28-⑥ Round30 升版：expectedPort = 9430 + expectedRound = 30（本轮门禁冻结口径缺省值升级）');
+      ok(JSON.stringify(h6.stalePortMatches) === '[]',
+        'R28-⑥ 历史端口 9421~9429 全文零残留（Round30 扫描窗口扩容至 9429，注释与代码同检）');
+      ok(h6.constantsMatched === true,
+        'R28-⑥ 六门禁常量赋值形态全部在位（E2E_PORT 9430 / r30 Profile / 5560 / 450 / 6010）');
+      ok(h6.tarExcludeVerified === true,
+        'R28-⑥ 备份 tar 排除配方 + 45~120MB 防膨胀窗口逻辑在位（裁决三沿用）');
+      ok(h6.swLimitVerified === true,
+        'R28-⑥ SW_MAX_PHYSICAL_LINES = 6550 常量在位且 ≤ 6600 硬红线');
+      ok(h6.ok === true && h6.issues.length === 0,
+        'R28-⑥ 真实门禁脚本卫生自检全绿（ok:true + 零 issues）');
+      // Round30 反例：本轮脚本回填上轮端口 9429（全文替换）→ 升级后的扫描窗口即时检出
+      const badSrc30 = GATE_SRC.split('9430').join('9429');
+      const hBad30 = verifyPreDeliveryScriptHygiene(badSrc30, { nowMs: NOW28 });
+      ok(hBad30.ok === false && hBad30.stalePortMatches.some((x) => x.port === 9429)
+        && hBad30.constantsMatched === false,
+        'R28-⑥ Round30 反例合成源：9429 回归残留检出（扫描窗口 9421~9429 含上轮端口，防回退复发）');
+      const hCustom = verifyPreDeliveryScriptHygiene(GATE_SRC.replace('E2E_PORT = 9430', 'E2E_PORT = 9999'), { expectedPort: 9999, nowMs: NOW28 });
+      ok(hCustom.expectedPort === 9999 && hCustom.constantsMatched === false,
+        'R28-⑥ options.expectedPort 覆盖与常量联动复检（9999 期望下真实 9430 脚本常量失配拦截）');
+      ok(JSON.stringify(h6) === JSON.stringify(DICT_CORE.verifyPreDeliveryScriptHygiene(GATE_SRC, { nowMs: NOW28 })),
+        'R28-⑥ 双实现同向量逐位对拍（export.js ↔ dict-core.js）');
+    } else {
+      console.log('  ⊘ R28-⑥ 跳过真实 scripts/pre-delivery-check.mjs 源码检查（开源仓库未附内部门禁脚本；保留纯函数合成向量校验）');
+    }
+    // 反例：合成含陈旧端口 + 常量缺失的脚本源（无外置文件依赖，始终运行）
     const badSrc = 'const E2E_PORT = 9425; // 旧端口\nconst other = 1234567890;\n';
     const hBad = verifyPreDeliveryScriptHygiene(badSrc, { nowMs: NOW28 });
+    ok(Object.keys(hBad).sort().join() === 'constantsMatched,expectedPort,expectedRound,issues,ok,stalePortMatches,swLimitVerified,tarExcludeVerified',
+      'R28-⑥ 合成源响应 8 键逐字冻结结构');
     ok(hBad.ok === false && hBad.stalePortMatches.some((x) => x.port === 9425) && hBad.issues.length >= 3
       && hBad.constantsMatched === false && hBad.tarExcludeVerified === false && hBad.swLimitVerified === false,
       'R28-⑥ 反例合成源：9425 残留检出 + 四项校验全红 + issues 中文明细聚合');
-    // Round30 反例：本轮脚本回填上轮端口 9429（全文替换）→ 升级后的扫描窗口即时检出
-    const badSrc30 = GATE_SRC.split('9430').join('9429');
-    const hBad30 = verifyPreDeliveryScriptHygiene(badSrc30, { nowMs: NOW28 });
-    ok(hBad30.ok === false && hBad30.stalePortMatches.some((x) => x.port === 9429)
-      && hBad30.constantsMatched === false,
-      'R28-⑥ Round30 反例合成源：9429 回归残留检出（扫描窗口 9421~9429 含上轮端口，防回退复发）');
-    const hCustom = verifyPreDeliveryScriptHygiene(GATE_SRC.replace('E2E_PORT = 9430', 'E2E_PORT = 9999'), { expectedPort: 9999, nowMs: NOW28 });
-    ok(hCustom.expectedPort === 9999 && hCustom.constantsMatched === false,
-      'R28-⑥ options.expectedPort 覆盖与常量联动复检（9999 期望下真实 9430 脚本常量失配拦截）');
-    ok(JSON.stringify(h6) === JSON.stringify(DICT_CORE.verifyPreDeliveryScriptHygiene(GATE_SRC, { nowMs: NOW28 })),
-      'R28-⑥ 双实现同向量逐位对拍（export.js ↔ dict-core.js）');
+    ok(JSON.stringify(hBad) === JSON.stringify(DICT_CORE.verifyPreDeliveryScriptHygiene(badSrc, { nowMs: NOW28 })),
+      'R28-⑥ 合成源双实现同向量逐位对拍（export.js ↔ dict-core.js）');
   }
 
   // —— R28-⑦ 混沌服务器双端序列号回执对账（裁决一收紧：废除裸断连假阳性放行）——
@@ -7654,10 +7664,10 @@ async function runRound28TrackA() {
   // —— R28-⑧ validateReleaseSnapshotArtifacts 两参升级：round28 45~120MB 防膨胀窗口（裁决三）——
   {
     const snapBase28 = {
-      version: '1.8.0',
-      zipFileName: 'japanese-popup-translator-v1.8.0.zip',
+      version: '2.0.0',
+      zipFileName: 'japanese-popup-translator-v2.0.0.zip',
       zipSizeBytes: 49172739,
-      tarFileName: 'jp-translator-v1.8.0-round30-20261117-130000.tar.gz',
+      tarFileName: 'jp-translator-v2.0.0-round30-20261117-130000.tar.gz',
       tarSizeBytes: 52000000,
       zipEntries: ['manifest.json', 'src/background/service-worker.js', 'icons/icon128.png', 'README.md'],
     };
@@ -7681,7 +7691,7 @@ async function runRound28TrackA() {
     const legacyCall = validateReleaseSnapshotArtifacts(snapBase28);
     ok(legacyCall.ok === true,
       'R28-⑧ 向后兼容：旧单参调用（options 缺省）走 legacy 10MB 下限无上限 → 52MB 放行零破坏');
-    const legacyName = validateReleaseSnapshotArtifacts({ ...snapBase28, tarFileName: 'jp-translator-v1.8.0-round30-20261117-130000.tar.gz', version: '1.8.0' }, { round: 28 });
+    const legacyName = validateReleaseSnapshotArtifacts({ ...snapBase28, tarFileName: 'jp-translator-v2.0.0-round30-20261117-130000.tar.gz', version: '2.0.0' }, { round: 28 });
     ok(legacyName.ok === true
       && validateReleaseSnapshotArtifacts({ ...snapBase28, tarFileName: 'jp-translator-v1.7.9-round29-20261117-123456.tar.gz' }, { round: 28 }).ok === false,
       'R28-⑧ round29 历史命名在 round28 校验下判非法（快照命名契约跨轮升版）');
@@ -7836,7 +7846,7 @@ async function runRound29TrackA() {
       'R29-⓪ GATE_SSOT_REGISTRY_VERSION = r30-gate-ssot-v1（双实现一致冻结常量）');
     const reg30 = getRoundGateBaselineRegistry(30);
     const reg30Dc = DICT_CORE.getRoundGateBaselineRegistry(30);
-    ok(!!reg30 && reg30.round === 30 && reg30.version === '1.8.0'
+    ok(!!reg30 && reg30.round === 30 && reg30.version === '2.0.0'
       && reg30.nodeMinTotal === 5560 && reg30.e2eMin === 450 && reg30.totalMin === 6010
       && reg30.e2ePort === 9430 && reg30.e2eProfile === '/tmp/jpt-e2e-r30-9430'
       && reg30.swGateMaxLines === 6550 && reg30.swHardMaxLines === 6600
@@ -7876,7 +7886,7 @@ async function runRound29TrackA() {
   {
     const green = {
       round: 30,
-      manifestVersion: '1.8.0', dictCoreVersion: '1.8.0', exportLibVersion: '1.8.0', swFallbackVersion: '1.8.0',
+      manifestVersion: '2.0.0', dictCoreVersion: '2.0.0', exportLibVersion: '2.0.0', swFallbackVersion: '2.0.0',
       nodeMinTotal: 5560, e2eMin: 450, totalMin: 6010, e2ePort: 9430, swMaxGateLines: 6550,
       suiteMins: getRoundGateBaselineRegistry(30).suiteMins,
     };
@@ -7886,7 +7896,7 @@ async function runRound29TrackA() {
     ok(gOk.ok === true && gOk.round === 30 && gOk.registryVersion === 'r30-gate-ssot-v1'
       && gOk.versionAligned === true && gOk.thresholdsAligned === true && gOk.portAligned === true
       && gOk.suiteMinDriftCount === 0 && gOk.driftedKeys.length === 0 && gOk.summary.indexOf('✓') >= 0,
-      'R29-① 全绿向量（真实 1.8.0 常量 + 16 套注册表 suiteMins）→ ok:true + 四维全对齐 + 零漂移');
+      'R29-① 全绿向量（真实 2.0.0 常量 + 16 套注册表 suiteMins）→ ok:true + 四维全对齐 + 零漂移');
     const gVer = verifyGateThresholdSingleSource({ ...green, manifestVersion: '1.7.9', swFallbackVersion: '1.7.8' });
     ok(gVer.ok === false && gVer.versionAligned === false
       && gVer.driftedKeys.some((k) => k.indexOf('manifestVersion=1.7.9') >= 0)
@@ -8039,8 +8049,8 @@ async function runRound29TrackA() {
       && aEmpty.watermarkGrade === 'healthy',
       'R29-③ 空目录 → healthy（零条目零违规零副作用，纯计算不删历史备份）');
     const aHealthy = evaluateBackupStorageWatermarkAudit(
-      [{ fileName: 'jp-translator-v1.8.0-round30-20261117-120000.tar.gz', sizeBytes: 52000000 }],
-      [{ fileName: 'japanese-popup-translator-v1.8.0.zip', sizeBytes: 49229641 }], {});
+      [{ fileName: 'jp-translator-v2.0.0-round30-20261117-120000.tar.gz', sizeBytes: 52000000 }],
+      [{ fileName: 'japanese-popup-translator-v2.0.0.zip', sizeBytes: 49229641 }], {});
     ok(aHealthy.ok === true && aHealthy.backupCount === 1 && aHealthy.totalBackupBytes === 52000000
       && aHealthy.oversizedTarIds.length === 0 && aHealthy.misplacedInReleases.length === 0
       && aHealthy.watermarkGrade === 'healthy',
@@ -8150,9 +8160,9 @@ async function runRound29TrackA() {
     ok(!!repStale29 && repStale29.outboxRollbackGuardStatus === 'reconciled',
       'R29-⑤ SW 端到端（3 天前超窗种子）：陈旧出站 → stale 丢弃动作计入 reconciled（SW 侧无确认水位源，回滚判定留纯函数面 + ctx.remoteAckVector 注入口）');
     for (const k of ['jpMediaSyncOutbox']) localArea.store.delete(k);
-    ok(SW_SRC.includes("SW_PERF_VERSION_FALLBACK = '1.8.0'")
+    ok(SW_SRC.includes("SW_PERF_VERSION_FALLBACK = '2.0.0'")
       && SW_SRC.includes("'jpMediaSyncOutbox'") && SW_SRC.includes('outboxRaw'),
-      'R29-⑤ SW 源码契约：版本位 1.8.0 + stateRead 增读 jpMediaSyncOutbox / outboxRaw 透传在场（§3.2.2）');
+      'R29-⑤ SW 源码契约：版本位 2.0.0 + stateRead 增读 jpMediaSyncOutbox / outboxRaw 透传在场（§3.2.2）');
     const swLines29 = SW_SRC.split('\n').length - 1;
     ok(swLines29 > 0 && swLines29 <= 6545,
       `R29-⑤ SW 物理行数 ${swLines29}（目标 ≤6,545 / 门禁 6,550 / 硬红线 6,600）`);
@@ -8183,11 +8193,11 @@ async function runRound29TrackA() {
 
   // —— R29-⑥ 版本位四方对齐与 REQUIRED 28 项收口（§2.1 冻结契约）——
   {
-    ok(MANIFEST.version === '1.8.0' && /SW_PERF_VERSION_FALLBACK\s*=\s*'1\.8\.0'/.test(SW_SRC)
-      && DICT_CORE_VERSION === '1.8.0' && EXPORT_LIB_VERSION === '1.8.0'
-      && SW_PERF_SNAPSHOT_VERSION === '1.8.0' && DICT_CORE.DICT_CORE_VERSION === '1.8.0'
-      && DICT_CORE.EXPORT_LIB_VERSION === '1.8.0' && DICT_CORE.SW_PERF_SNAPSHOT_VERSION === '1.8.0',
-      'R29-⑥ 版本位四方对齐：manifest ↔ SW fallback ↔ DICT_CORE ↔ EXPORT_LIB 全量 1.8.0（双实现 ×3）');
+    ok(MANIFEST.version === '2.0.0' && /SW_PERF_VERSION_FALLBACK\s*=\s*'2\.0\.0'/.test(SW_SRC)
+      && DICT_CORE_VERSION === '2.0.0' && EXPORT_LIB_VERSION === '2.0.0'
+      && SW_PERF_SNAPSHOT_VERSION === '2.0.0' && DICT_CORE.DICT_CORE_VERSION === '2.0.0'
+      && DICT_CORE.EXPORT_LIB_VERSION === '2.0.0' && DICT_CORE.SW_PERF_SNAPSHOT_VERSION === '2.0.0',
+      'R29-⑥ 版本位四方对齐：manifest ↔ SW fallback ↔ DICT_CORE ↔ EXPORT_LIB 全量 2.0.0（双实现 ×3）');
     ok(DICT_CORE_REQUIRED_FUNCTIONS.length === 28 && Object.isFrozen(DICT_CORE_REQUIRED_FUNCTIONS)
       && DICT_CORE_REQUIRED_FUNCTIONS[25] === 'verifyGateThresholdSingleSource'
       && DICT_CORE_REQUIRED_FUNCTIONS[26] === 'reconcileMediaSyncOutboxRollback'
@@ -8197,24 +8207,28 @@ async function runRound29TrackA() {
     ok(reg29Gate.suiteMins['test/test-sync-audio.mjs'] === 1745,
       'R29-⑥ 本套件新门槛 1745 在注册表（pre-delivery-check SUITES min 同源）');
     const gateGreen29 = verifyGateThresholdSingleSource({
-      round: 30, manifestVersion: '1.8.0', dictCoreVersion: '1.8.0', exportLibVersion: '1.8.0', swFallbackVersion: '1.8.0',
+      round: 30, manifestVersion: '2.0.0', dictCoreVersion: '2.0.0', exportLibVersion: '2.0.0', swFallbackVersion: '2.0.0',
       nodeMinTotal: 5560, e2eMin: 450, totalMin: 6010, e2ePort: 9430, swMaxGateLines: 6550,
       suiteMins: reg29Gate.suiteMins,
     });
     ok(gateGreen29.ok === true && gateGreen29.summary.indexOf('套件漂移 0') >= 0,
-      'R29-⑥ 门禁绿向量复检：真实 1.8.0 常量组合 → ok:true + 套件漂移 0（与 R29-① 全绿向量双重复核）');
+      'R29-⑥ 门禁绿向量复检：真实 2.0.0 常量组合 → ok:true + 套件漂移 0（与 R29-① 全绿向量双重复核）');
   }
 
   // —— R29-⑦ 边界精修 + 门禁脚本 SUITES ≡ 注册表逐套活体对账（OBS-29 ③ 落地证据）——
   {
     // 门禁脚本 SUITES min 逐套提取（真实源码正则捕获）与注册表活体对账
-    const suiteMinPairs = [...GATE_SRC.matchAll(/\{ file: '(test\/[^']+)', min: (\d+), countMode/g)].map((m) => [m[1], Number(m[2])]);
-    const gateSuiteMap = Object.fromEntries(suiteMinPairs);
-    const reg30s = getRoundGateBaselineRegistry(30).suiteMins;
-    ok(suiteMinPairs.length === 16,
-      'R29-⑦ 门禁脚本 SUITES 注册表实测 16 套（GATE_SRC 正则逐套捕获，杜绝静态 grep 断言口径）');
-    ok(JSON.stringify(gateSuiteMap) === JSON.stringify(reg30s),
-      'R29-⑦ 活体对账：pre-delivery-check.mjs SUITES min 字典 ≡ getRoundGateBaselineRegistry(30).suiteMins 逐位一致（SSOT 落地实证）');
+    if (HAS_GATE_SRC) {
+      const suiteMinPairs = [...GATE_SRC.matchAll(/\{ file: '(test\/[^']+)', min: (\d+), countMode/g)].map((m) => [m[1], Number(m[2])]);
+      const gateSuiteMap = Object.fromEntries(suiteMinPairs);
+      const reg30s = getRoundGateBaselineRegistry(30).suiteMins;
+      ok(suiteMinPairs.length === 16,
+        'R29-⑦ 门禁脚本 SUITES 注册表实测 16 套（GATE_SRC 正则逐套捕获，杜绝静态 grep 断言口径）');
+      ok(JSON.stringify(gateSuiteMap) === JSON.stringify(reg30s),
+        'R29-⑦ 活体对账：pre-delivery-check.mjs SUITES min 字典 ≡ getRoundGateBaselineRegistry(30).suiteMins 逐位一致（SSOT 落地实证）');
+    } else {
+      console.log('  ⊘ R29-⑦ 跳过 pre-delivery-check.mjs SUITES 活体对账（开源仓库未附内部门禁脚本）');
+    }
     // verifyGateThresholdSingleSource 边界精修
     const gRoundStr = verifyGateThresholdSingleSource({ round: '30', e2ePort: 9430 });
     ok(gRoundStr.ok === true && gRoundStr.round === 30,

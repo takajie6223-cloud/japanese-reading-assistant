@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "日语划词翻译",
-  "version": "1.8.0",
+  "version": "2.0.0",
   "description": "在 YouTube、Twitch、Bilibili、NHK、日経、朝日、読売、Yahoo! JAPAN、X 及日本各大商超官网划选或观看日文新闻/视频/直播，弹出气泡查词精讲；内置紧凑形态学分词、四态智能注音与高低声调、本机 MLX/SODA 双引擎实时字幕、沉浸制卡直推 Anki 及 FSRS 间隔重复复习。与「新闻取词生词本」完全独立、互不影响。",
   "action": {
     "default_title": "日语划词翻译",
@@ -136,6 +136,8 @@
     "https://*.mercari.com/*",
     "https://translate.googleapis.com/*",
     "https://clients5.google.com/*",
+    "https://edge.microsoft.com/*",
+    "https://api-edge.cognitive.microsofttranslator.com/*",
     "https://jisho.org/*",
     "https://api.mymemory.translated.net/*",
     "https://api.openai.com/*",

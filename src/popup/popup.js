@@ -18,7 +18,13 @@
 
   // 与 SW 约定的常量（service-worker.js 同名键；SW 禁改，这里只读齐口径）
   const USER_SITES_KEY = 'jpUserSites'; // storage.sync：用户手动启用的站点（方案B）
-  const CONTENT_JS = 'src/content/content.js';
+  // v1.9.0：动态启用站点时完整注入四脚本套件，确保用户新增的日文博客/新闻站（note.com/qiita/hatena等）同样拥有「対」双语与智能注音
+  const CONTENT_JS_BUNDLE = [
+    'src/content/content-video.js',
+    'src/content/content-live.js',
+    'src/content/content-news.js',
+    'src/content/content.js',
+  ];
 
   async function msg(message) {
     return await chrome.runtime.sendMessage(message).catch(() => null);
@@ -180,13 +186,13 @@
       granted = await chrome.permissions.request({ origins: [pattern] });
     } catch (_) {}
     if (!granted) return;
-    // 动态注册内容脚本（persistAcrossSessions 持久生效；重复注册视为已启用）
+    // 动态注册完整四脚本套件（persistAcrossSessions 持久生效；重复注册视为已启用）
     const id = siteIdOf(origin);
     try {
       await chrome.scripting.registerContentScripts([{
         id: id,
         matches: [pattern],
-        js: [CONTENT_JS],
+        js: CONTENT_JS_BUNDLE,
         runAt: 'document_idle',
         persistAcrossSessions: true,
         allFrames: true,
@@ -200,7 +206,7 @@
       list.push({ origin: origin, pattern: pattern, id: id, ts: Date.now() });
       await chrome.storage.sync.set({ [USER_SITES_KEY]: list });
     }
-    // 已打开的同源标签页立即补注入（等效 SW injectIntoTabs，失败静默——刷新页面亦可生效）
+    // 已打开的同源标签页立即补注入完整四脚本（等效 SW injectIntoTabs，失败静默——刷新页面亦可生效）
     try {
       const tabs = await chrome.tabs.query({ url: pattern });
       for (const t of tabs) {
@@ -208,7 +214,7 @@
         try {
           await chrome.scripting.executeScript({
             target: { tabId: t.id, allFrames: true },
-            files: [CONTENT_JS],
+            files: CONTENT_JS_BUNDLE,
           });
         } catch (_) {}
       }
@@ -237,6 +243,13 @@
   }
 
   async function render() {
+    const stamp = $('popup-version-stamp');
+    if (stamp && typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getManifest === 'function') {
+      try {
+        const ver = chrome.runtime.getManifest()?.version;
+        if (ver) stamp.textContent = 'v' + ver;
+      } catch (_) {}
+    }
     const [settings, tab] = await Promise.all([getSettings(), getActiveTab()]);
 
 
@@ -280,8 +293,70 @@
     // 1.6.1 当前站点行（异步补齐：permissions.contains 有存储/权限 API 往返）
     renderSiteRow(settings, tab);
 
+    // v1.9.0 当前标签页一键快捷开关栏（Shift悬停 / ふ注音 / 対双语）+ 非视频页精简直播 ASR 卡
+    renderQuickBar(tab, settings);
+
     // v1.7.6（Round26 分工C）轻量同步感知提醒条（异步补齐，不阻塞主渲染）
     refreshSyncAlert();
+  }
+
+  function isVideoUrl(url) {
+    return /^https?:\/\/([^/]*\.)?(youtube\.com|twitch\.tv|bilibili\.com)\b/i.test(String(url || ''));
+  }
+
+  async function renderQuickBar(tab, settings) {
+    const bar = $('popup-quick-bar');
+    const asrCard = $('popup-live-asr-card');
+    if (asrCard && tab && tab.url) {
+      const activeAsr = asrCard.getAttribute('data-active') === '1';
+      asrCard.classList.toggle('is-compact', !activeAsr && !isVideoUrl(tab.url));
+    }
+    if (!bar) return;
+    const btnHover = $('qt-hover');
+    const btnAutoSpeak = $('qt-autospeak');
+    const btnFuri = $('qt-furi');
+    const btnBi = $('qt-bilingual');
+
+    let st = null;
+    if (tab && tab.id != null && originOf(tab.url)) {
+      try {
+        st = await chrome.tabs.sendMessage(tab.id, { type: 'PAGE_QUICK_STATE' });
+      } catch (_) {
+        st = null;
+      }
+    }
+    if (!st || !st.ok || st.isVideo) {
+      bar.classList.add('hidden');
+      return;
+    }
+    bar.classList.remove('hidden');
+    if (btnHover) btnHover.classList.toggle('is-on', st.hoverModifier !== 'none');
+    if (btnAutoSpeak) btnAutoSpeak.classList.toggle('is-on', st.autoSpeakOnSelect != null ? !!st.autoSpeakOnSelect : (settings ? settings.autoSpeakOnSelect !== false : true));
+    if (btnFuri) btnFuri.classList.toggle('is-on', !!st.furiganaOn);
+    if (btnBi) btnBi.classList.toggle('is-on', !!st.bilingualOn);
+
+    const bindQuick = (btn, feature) => {
+      if (!btn) return;
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          const r = await chrome.tabs.sendMessage(tab.id, { type: 'PAGE_QUICK_TOGGLE', feature });
+          if (r && r.ok) {
+            btn.classList.toggle('is-on', !!r.state);
+            if (feature === 'autoSpeak') {
+              await msg({ type: 'SAVE_SETTINGS', patch: { autoSpeakOnSelect: !!r.state } });
+            } else if (feature === 'hover') {
+              await msg({ type: 'SAVE_SETTINGS', patch: { hoverModifier: r.state ? 'shift' : 'none' } });
+            }
+          }
+        } catch (_) {}
+        btn.disabled = false;
+      };
+    };
+    bindQuick(btnHover, 'hover');
+    bindQuick(btnAutoSpeak, 'autoSpeak');
+    bindQuick(btnFuri, 'furigana');
+    bindQuick(btnBi, 'bilingual');
   }
 
   // ===== v1.7.6（Round26 分工C）#popup-sync-alert 轻量同步感知提醒条 =====
@@ -918,7 +993,7 @@
 
   if (typeof globalThis !== 'undefined') {
     globalThis.__JP_POPUP_LIVE_ASR__ = {
-      version: '1.8.0',
+      version: '2.0.0',
       DEFAULT_ASR_BASE_URL,
       TRANSCRIPT_PENDING_KEY,
       formatLiveAsrBadgeState,

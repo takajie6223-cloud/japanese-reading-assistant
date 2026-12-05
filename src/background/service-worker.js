@@ -9,6 +9,8 @@ try {
   if (typeof importScripts === 'function') {
     importScripts('../lib/dict-core.js');
     importScripts('sw-live-asr.js');
+    try { importScripts('sw-translate.js'); } catch (_) {}
+    try { importScripts('sw-tts.js'); } catch (_) {}
   }
 } catch (_) {}
 function dictCoreOf() {
@@ -31,9 +33,17 @@ const DEFAULT_SETTINGS = {
   idiomCard: true, // 1.4.1：整句识别惯用语/谚语/四字熟语出卡（默认开）
   provider: 'auto', // auto | google | mymemory
   sentenceEngine: 'fast', // 整句引擎：fast=机翻竞速 | llm=本机 LLM 流式（质量模式）
+  ttsEngine: 'auto', // auto | google | voicevox | aivis | webspeech（100% 免费）
+  ttsVoiceName: '',
+  ttsRate: 1.0,
+  ttsSlowRate: 0.75,
+  hoverModifier: 'shift', // shift | alt | none（零点击悬停查词修饰键）
+  autoPauseVideo: true, // 视频字幕悬停/点词自动暂停、关闭恢复
+  vocabRecallGlow: false, // 网页生词复现微高亮
   remindOn: false, // 每日提醒（P3：到点有到期词时系统通知）
   remindTime: '20:00', // 提醒时间
   autoSpeak: true, // 新卡自动发音（P3，默认开）
+  autoSpeakOnSelect: true, // v2.0.0：划选/悬停查词自动发音（默认开）
   dailyNew: 10, // 每日新词目标（1.4.0 今日学习队列；0=不学新词）
   dailyRevMax: 0, // 每日到期复习上限（0=不限）
   enableLLM: false,
@@ -750,9 +760,13 @@ function loadPitchDict() {
   return PITCH_DICT_LOADING;
 }
 
-// 词 + 读音（含原形读音）逐键尝试；词典没命中读音的词不显示音调
-function pitchFor(word, kana, lemma, lemmaKana) {
+// 词 + 读音（含原形读音与词条主汉字头）逐键尝试；纯假名查词（たべる/ありがとう）也能命中音调
+function pitchFor(word, kana, lemma, lemmaKana, altWords) {
   if (!PITCH_DICT || !PITCH_DICT.size) return '';
+  const DC = dictCoreOf();
+  if (DC && typeof DC.lookupPitchCore === 'function') {
+    return DC.lookupPitchCore(PITCH_DICT, word, kana, lemma, lemmaKana, altWords);
+  }
   const tries = [];
   const w = String(word || '').trim();
   const k = kataToHira(String(kana || '').trim());
@@ -760,6 +774,10 @@ function pitchFor(word, kana, lemma, lemmaKana) {
   const lw = String(lemma || '').trim();
   const lk = kataToHira(String(lemmaKana || '').trim());
   if (lw && lk) tries.push(lw + '\t' + lk);
+  if (Array.isArray(altWords) && (k || lk)) {
+    const rk = k || lk;
+    for (const aw of altWords) if (aw) tries.push(String(aw).trim() + '\t' + rk);
+  }
   for (const t of tries) {
     const v = PITCH_DICT.get(t);
     if (v) return v;
@@ -880,9 +898,10 @@ function loadReverseDict() {
   if (REVERSE_DICT_LOADING) return REVERSE_DICT_LOADING;
   REVERSE_DICT_LOADING = (async function () {
     try {
-      const res = await fetch(chrome.runtime.getURL('src/data/reverse.json'));
-      const data = await res.json();
-      REVERSE_DICT = new Map(Object.entries(data.m || {}));
+      REVERSE_DICT = await loadDictCached({
+        name: 'reverse', file: 'src/data/reverse.json',
+        build: function (data) { return new Map(Object.entries(data.m || {})); }
+      });
     } catch (_) {
       REVERSE_DICT = new Map();
     }
@@ -1167,19 +1186,24 @@ async function lookupLruFlushNow() {
 // SW 唤醒预热：回灌最近 200 条热词（存入序 = LRU 序），本会话已有查询不覆盖；词典版本更替后快照作废走正常查询链。
 // Round28（§5 下沉点 1）：回灌热词预算下沉 dict-core computeShardWarmupBudget（快照序=LRU 序、accessedAt 倒挂复现原插序；
 // 热词集与插入顺序同原实现逐条一致，权威面不可得回退内联回灌），遥测采样行为零改动。
+let LOOKUP_LRU_PRELOAD_PROMISE = null;
 async function lookupLruPreload() {
-  try {
-    if (LOOKUP_CACHE.size) return;
-    const snap = await dictCacheGet(LOOKUP_LRU_SNAPSHOT_KEY);
-    if (!snap || !Array.isArray(snap.items) || !snap.items.length) return;
-    if (snap.dv) { const versions = await fetchDictVersions(); if (versions && snap.dv !== JSON.stringify(versions)) return; }
-    const entries = snap.items.filter(function (pair) { return pair && typeof pair[0] === 'string' && pair[1] && typeof pair[1] === 'object'; });
-    const DC = dictCoreOf();
-    const budget = (DC && typeof DC.computeShardWarmupBudget === 'function') ? DC.computeShardWarmupBudget(entries.map(function (pair, i) { return { shardId: pair[0], accessedAt: entries.length - 1 - i }; }), {}, { maxCachedShards: LOOKUP_LRU_PERSIST_MAX }) : null;
-    const vals = {}; for (const pair of entries) if (!(pair[0] in vals)) vals[pair[0]] = pair[1];
-    const order = (budget && Array.isArray(budget.hotShardsToKeep)) ? budget.hotShardsToKeep : entries.map(function (pair) { return pair[0]; });
-    for (const word of order) { if (!LOOKUP_CACHE.has(word)) LOOKUP_CACHE.set(word, vals[word]); if (LOOKUP_CACHE.size >= LOOKUP_CACHE_MAX) break; }
-  } catch (_) {}
+  if (LOOKUP_LRU_PRELOAD_PROMISE) return LOOKUP_LRU_PRELOAD_PROMISE;
+  LOOKUP_LRU_PRELOAD_PROMISE = (async function () {
+    try {
+      if (LOOKUP_CACHE.size) return;
+      const snap = await dictCacheGet(LOOKUP_LRU_SNAPSHOT_KEY);
+      if (!snap || !Array.isArray(snap.items) || !snap.items.length) return;
+      if (snap.dv) { const versions = await fetchDictVersions(); if (versions && snap.dv !== JSON.stringify(versions)) return; }
+      const entries = snap.items.filter(function (pair) { return pair && typeof pair[0] === 'string' && pair[1] && typeof pair[1] === 'object'; });
+      const DC = dictCoreOf();
+      const budget = (DC && typeof DC.computeShardWarmupBudget === 'function') ? DC.computeShardWarmupBudget(entries.map(function (pair, i) { return { shardId: pair[0], accessedAt: entries.length - 1 - i }; }), {}, { maxCachedShards: LOOKUP_LRU_PERSIST_MAX }) : null;
+      const vals = {}; for (const pair of entries) if (!(pair[0] in vals)) vals[pair[0]] = pair[1];
+      const order = (budget && Array.isArray(budget.hotShardsToKeep)) ? budget.hotShardsToKeep : entries.map(function (pair) { return pair[0]; });
+      for (const word of order) { if (!LOOKUP_CACHE.has(word)) LOOKUP_CACHE.set(word, vals[word]); if (LOOKUP_CACHE.size >= LOOKUP_CACHE_MAX) break; }
+    } catch (_) {}
+  })();
+  return LOOKUP_LRU_PRELOAD_PROMISE;
 }
 
 // 1.5.1：settings 1500ms TTL 内存缓存（高频路径原本每消息 2 次 storage 读）；写路径同步刷新缓存，生命周期边界强制失效回源。
@@ -1978,7 +2002,7 @@ function batchEntryOf(entry, surface, includeExamples) {
   const j = Number(entry.j) || 0;
   if (j >= 1 && j <= 5) out.jlpt = 'N' + j;
   if (entry.p) out.pos = String(entry.p);
-  const pitch = pitchFor(surface, kana, '', '');
+  const pitch = pitchFor(surface, kana, '', '', entry.w);
   if (pitch) out.pitch = pitch;
   if (includeExamples && Array.isArray(entry.ex) && entry.ex.length) out.examples = entry.ex.slice(0, 3);
   return out;
@@ -2142,7 +2166,7 @@ function buildBatchSaveSummary(result, startTimeMs, source) {
 
 const SW_PERF_MAX_SAMPLES = 50; // §2.1 冻结常量镜像（dict-core 权威值）
 const SW_PERF_TELEMETRY_KEY = 'jpSwPerfTelemetryLog'; // §2.2 冻结存储键
-const SW_PERF_VERSION_FALLBACK = '1.8.0'; // 端点 version 兜底（dict-core DICT_CORE_VERSION 不可得时；Round30 同步升版）
+const SW_PERF_VERSION_FALLBACK = '2.0.0'; // 端点 version 兜底（dict-core DICT_CORE_VERSION 不可得时；v2.0.0 同步升版）
 const SW_PHYSICAL_LINES_BASELINE = 6424; // 运行期源码不可得（沙箱/离线诊断）时的默认基线标记（Round30 v1.8.0 实测回填）
 const _swPerfState = { shardLoadSamplesMs: [], batchSaveSamplesMs: [], cacheHits: 0, cacheMisses: 0, updatedAt: 0 };
 let _swPerfPersistTimer = null;
@@ -2448,10 +2472,10 @@ async function saveAudioClipRecord(audioClipId, record) {
     durationMs: Number.isFinite(Number(rec.durationMs)) ? Math.max(0, Math.round(Number(rec.durationMs))) : 0,
     byteLength: dataUrl.length,
     sourceType: String(rec.sourceType || 'ab-loop').slice(0, 16),
-    videoTime: null,
+    videoTime: Number.isFinite(Number(rec.videoTime)) ? Number(rec.videoTime) : null,
     starred: false,
     sentence: rec.sentence != null ? String(rec.sentence).slice(0, 1500) : null,
-    sourceUrl: null,
+    sourceUrl: rec.sourceUrl != null ? safeHttpUrl(rec.sourceUrl) || null : null,
     sourceTitle: rec.sourceTitle != null ? String(rec.sourceTitle).slice(0, 300) : null,
     sizeBytes: dataUrl.length,
     createdAt: prev && prev.createdAt ? prev.createdAt : (Number(rec.createdAt) > 0 ? Math.round(Number(rec.createdAt)) : now),
@@ -2479,6 +2503,11 @@ async function addVocabWithAudio(msg) {
     return { ok: false, error: (norm && norm.error) || 'INVALID_WORD_OR_AUDIO' };
   }
   const e = norm.normalizedEntry;
+  const rawEntry = (msg && msg.entry && typeof msg.entry === 'object') ? msg.entry : {};
+  const srcUrl = safeHttpUrl(rawEntry.sourceUrl || rawEntry.url || (msg && msg.sourceUrl) || '');
+  const srcVideoTime = validVocabT(rawEntry.videoTime != null ? rawEntry.videoTime : (rawEntry.t != null ? rawEntry.t : (msg && msg.videoTime)));
+  const srcPitch = String(rawEntry.pitch || '').trim().slice(0, 40);
+  const srcJlpt = /^N[1-5]$/i.test(String(rawEntry.jlpt || rawEntry.JLPT || '').trim()) ? String(rawEntry.jlpt || rawEntry.JLPT).trim().toUpperCase() : '';
   // ① 音频切片入库（幂等：同 clipId 覆盖更新，createdAt 沿用既有）
   const saved = await saveAudioClipRecord(norm.audioClipId, {
     dataBase64: norm.cleanBase64,
@@ -2487,7 +2516,9 @@ async function addVocabWithAudio(msg) {
     durationMs: e.audioDurationMs,
     sentence: e.contextSentence,
     sourceTitle: e.sourceTitle,
-    sourceType: 'ab-loop',
+    sourceUrl: srcUrl,
+    sourceType: e.sourceType || 'ab-loop',
+    videoTime: srcVideoTime,
     createdAt: e.addedAt,
   });
   if (!saved || !saved.ok) {
@@ -2506,9 +2537,13 @@ async function addVocabWithAudio(msg) {
       existing.updatedAt = now;
       existing.audioClipId = saved.clipId;
       existing.hasNativeAudio = true;
-      existing.audioMeta = sanitizeAudioMeta({ durationMs: e.audioDurationMs, mime: norm.audioMimeType, sourceType: 'ab-loop' });
+      existing.audioMeta = sanitizeAudioMeta({ durationMs: e.audioDurationMs, mime: norm.audioMimeType, sourceType: e.sourceType || 'ab-loop', videoTime: srcVideoTime });
       if (!existing.kana && e.reading) existing.kana = e.reading.slice(0, 120);
       if (!existing.meaning && e.meaning) existing.meaning = e.meaning.slice(0, 1000);
+      if (!existing.pitch && srcPitch) existing.pitch = srcPitch;
+      if (!existing.jlpt && srcJlpt) existing.jlpt = srcJlpt;
+      if (srcUrl) existing.url = srcUrl;
+      if (srcVideoTime != null) existing.t = srcVideoTime;
       if (e.contextSentence) {
         const bag = [e.contextSentence, existing.sentence].concat(existing.sentences || []).filter(Boolean);
         existing.sentences = bag.filter(function (s, i) { return bag.indexOf(s) === i; }).slice(0, 5);
@@ -2523,14 +2558,19 @@ async function addVocabWithAudio(msg) {
       word: e.word,
       kana: e.reading,
       meaning: e.meaning,
+      pitch: srcPitch,
+      jlpt: srcJlpt,
       sentence: e.contextSentence,
       title: e.sourceTitle,
+      url: srcUrl,
+      t: srcVideoTime,
+      sourceType: e.sourceType,
       tags: e.tags,
       createdAt: e.addedAt,
     }, now);
     item.audioClipId = saved.clipId;
     item.hasNativeAudio = true;
-    item.audioMeta = sanitizeAudioMeta({ durationMs: e.audioDurationMs, mime: norm.audioMimeType, sourceType: 'ab-loop' });
+    item.audioMeta = sanitizeAudioMeta({ durationMs: e.audioDurationMs, mime: norm.audioMimeType, sourceType: e.sourceType || 'ab-loop', videoTime: srcVideoTime });
     list.unshift(item);
     await vCommit([item]);
     return { item: item, created: true };
@@ -3730,26 +3770,47 @@ function fsrsInitFromLegacy(item) {
 function fsrsR(s, tDays) {
   return Math.pow(1 + FSRS_FACTOR * (tDays / Math.max(s, 0.1)), FSRS_DECAY);
 }
+let _fsrsRetentionScalar = 1.0;
+try {
+  chrome.storage.local.get('jpFsrsPersonalizationFit').then(function (d) {
+    const fit = d && d.jpFsrsPersonalizationFit;
+    const sc = Number(fit && fit.retentionScalar);
+    if (Number.isFinite(sc) && sc >= 0.7 && sc <= 1.4) _fsrsRetentionScalar = sc;
+  }).catch(function () {});
+} catch (_) {}
+
 function fsrsNext(item, rating, now) {
-  const cur = (item.s && item.d) ? { s: item.s, d: item.d } : fsrsInitFromLegacy(item);
-  const tDays = item.lastReviewAt ? Math.max(0, (now - item.lastReviewAt) / DAY_MS) : 0;
-  const R = fsrsR(cur.s, tDays);
   const w = FSRS_W;
+  const isFirstReview = !(Number(item.reviews) > 0) && !(item.s && item.d);
   let s, d;
-  if (rating === 1) { // 忘了：稳定度塌缩
-    s = w[11] * Math.pow(cur.d, -w[12]) * (Math.pow(cur.s + 1, w[13]) - 1) * Math.exp(w[14] * (1 - R));
+  if (isFirstReview) {
+    // 真正 FSRS-4.5 首评初始稳定度 S0(G) = w[G-1]（Again 0.49 / Hard 1.40 / Good 3.71 / Easy 13.82）与 D0(G)
+    s = w[Math.max(0, Math.min(3, rating - 1))];
+    d = w[4] - Math.exp(w[5] * (rating - 1)) + 1;
   } else {
-    const inc = Math.exp(w[8]) * (11 - cur.d) * Math.pow(cur.s, -w[9]) *
-      (Math.exp(w[10] * (1 - R)) - 1) *
-      (rating === 2 ? w[15] : 1) * (rating === 4 ? w[16] : 1);
-    s = cur.s * (1 + inc);
+    const cur = (item.s && item.d) ? { s: item.s, d: item.d } : fsrsInitFromLegacy(item);
+    const tDays = item.lastReviewAt ? Math.max(0, (now - item.lastReviewAt) / DAY_MS) : 0;
+    const R = fsrsR(cur.s, tDays);
+    if (rating === 1) { // 忘了：稳定度塌缩
+      s = w[11] * Math.pow(cur.d, -w[12]) * (Math.pow(cur.s + 1, w[13]) - 1) * Math.exp(w[14] * (1 - R));
+    } else if (tDays < 0.05) {
+      // 同日重刷（FSRS-5 短期稳定度推进，避免 tDays≈0 导致 inc=0 原地踏步）
+      const factor = rating === 2 ? 1.15 : rating === 4 ? 2.1 : 1.5;
+      s = cur.s * factor;
+    } else {
+      const inc = Math.exp(w[8]) * (11 - cur.d) * Math.pow(cur.s, -w[9]) *
+        (Math.exp(w[10] * (1 - R)) - 1) *
+        (rating === 2 ? w[15] : 1) * (rating === 4 ? w[16] : 1);
+      s = cur.s * (1 + inc);
+    }
+    const d0 = w[4] - Math.exp(w[5] * (rating - 1)) + 1;
+    d = w[6] * d0 + (1 - w[6]) * (cur.d - w[7] * (rating - 3));
   }
-  const d0 = w[4] - Math.exp(w[5] * (rating - 1)) + 1;
-  d = w[6] * d0 + (1 - w[6]) * (cur.d - w[7] * (rating - 3));
   s = Math.min(Math.max(s, 0.3), 3650);
   d = Math.min(Math.max(d, 1), 10);
-  // 目标保持率 0.9 的时间隔 ≈ 稳定度（天）
-  const intervalDays = Math.min(Math.max(Math.round(s * (Math.pow(0.9, 1 / FSRS_DECAY) - 1) / FSRS_FACTOR), 1), 365);
+  // 目标保持率 0.9 的时间隔 ≈ 稳定度（天），乘以个性化 retentionScalar（缺省 1.0）
+  const rawDays = s * (Math.pow(0.9, 1 / FSRS_DECAY) - 1) / FSRS_FACTOR * _fsrsRetentionScalar;
+  const intervalDays = rating === 1 ? 0 : Math.min(Math.max(Math.round(rawDays), 1), 365);
   return { s: s, d: d, intervalDays: intervalDays };
 }
 
@@ -3764,6 +3825,8 @@ function applyReview(item, grade, now) {
   stage = Math.max(0, stage);
   const graduated = (rating >= 3) && (nx.s >= 21); // 稳定度≥3周视为长期掌握，退出常规队列
   const reviews = (item.reviews || 0) + 1;
+  // Again（忘了）设 10 分钟短期重学间隔（Anki 风格当轮可重刷），其余按 FSRS 间隔天数调度
+  const dueAt = rating === 1 ? (now + 10 * 60 * 1000) : (now + nx.intervalDays * DAY_MS);
   return Object.assign({}, item, {
     stage: stage,
     reviews: reviews,
@@ -3772,7 +3835,7 @@ function applyReview(item, grade, now) {
     d: nx.d,
     graduated: graduated,
     graduatedAt: graduated ? now : (item.graduatedAt || undefined),
-    dueAt: now + nx.intervalDays * DAY_MS,
+    dueAt: dueAt,
     lastReviewAt: now,
   });
 }
@@ -3867,34 +3930,67 @@ function normalizeTags(raw) {
   return out;
 }
 
-// 新词条构造（createdAt 可由导入数据保留）
+function normJlptLevel(v) {
+  if (v == null || v === '') return '';
+  const s = String(v).trim().toUpperCase();
+  if (/^N[1-5]$/.test(s)) return s;
+  const n = Number(s);
+  return (Number.isInteger(n) && n >= 1 && n <= 5) ? ('N' + n) : '';
+}
+function inferAutoVocabTags(entry) {
+  const auto = [];
+  const u = safeHttpUrl(entry.url || entry.sourceUrl);
+  if (u) {
+    try {
+      const h = new URL(u).hostname.toLowerCase();
+      if (/(^|\.)(x\.com|twitter\.com)$/.test(h)) auto.push('X');
+      else if (/(^|\.)youtube\.com$/.test(h)) auto.push('YouTube');
+      else if (/(^|\.)twitch\.tv$/.test(h)) auto.push('Twitch');
+      else if (/(nhk|nikkei|asahi|yomiuri|mainichi|sankei|yahoo\.co\.jp|bunshun)/.test(h)) auto.push('News');
+    } catch (_) {}
+  }
+  const j = normJlptLevel(entry.jlpt);
+  if (j) auto.push(j);
+  return auto;
+}
+
+// 新词条构造（createdAt 可由导入数据保留；v1.9.0 持久化 pitch/jlpt/sourceType/videoTime 与智能来源标签）
 function buildVocabItem(entry, now) {
   entry = entry || {};
   const isSentence = entry.type === 'sentence' || String(entry.word || '').length > 30;
-  // 1.5.2：视频时间戳（秒）合法时落 item.t，GET_VOCAB 自然带出（TSV/CSV/Markdown 导出暂不加该字段）
-  const t = validVocabT(entry.t);
+  const t = validVocabT(entry.t != null ? entry.t : entry.videoTime);
+  const url = safeHttpUrl(entry.url || entry.sourceUrl);
+  const jlpt = normJlptLevel(entry.jlpt);
+  const pitch = String(entry.pitch || '').trim().slice(0, 40);
+  const mergedTags = normalizeTags([].concat(
+    Array.isArray(entry.tags) ? entry.tags : (typeof entry.tags === 'string' ? normalizeTags(entry.tags) : []),
+    inferAutoVocabTags(entry)
+  ));
   const item = {
     id: 'jw_' + now + '_' + Math.random().toString(36).slice(2, 8),
     word: String(entry.word || '').slice(0, 120),
-    kana: String(entry.kana || '').slice(0, 120),
+    kana: String(entry.kana || entry.reading || '').slice(0, 120),
     pos: String(entry.pos || '').slice(0, 60),
     meaning: String(entry.meaning || '').slice(0, 1000),
     senses: Array.isArray(entry.senses) ? entry.senses.slice(0, 8) : [],
-    sentence: String(entry.sentence || '').slice(0, 1500),
-    sentences: entry.sentence ? [String(entry.sentence).slice(0, 1500)] : [],
-    title: String(entry.title || '').slice(0, 300),
-    url: safeHttpUrl(entry.url),
+    sentence: String(entry.sentence || entry.contextSentence || '').slice(0, 1500),
+    sentences: (entry.sentence || entry.contextSentence) ? [String(entry.sentence || entry.contextSentence).slice(0, 1500)] : [],
+    title: String(entry.title || entry.sourceTitle || '').slice(0, 300),
+    url: url,
     type: isSentence ? 'sentence' : 'word',
     createdAt: Number(entry.createdAt) || now,
     updatedAt: now,
     savedCount: 1,
-    tags: normalizeTags(entry.tags), // 1.6.3 多标签（冻结协议：默认 []）
+    tags: mergedTags,
     stage: 0,
     dueAt: now,
     reviews: 0,
     lapses: 0,
   };
-  if (t != null) item.t = t; // 合法域外不落字段，词条保持旧形态（无 t 键）
+  if (t != null) item.t = t;
+  if (pitch) item.pitch = pitch;
+  if (jlpt) item.jlpt = jlpt;
+  if (entry.sourceType) item.sourceType = String(entry.sourceType).slice(0, 24);
   return item;
 }
 
@@ -3902,8 +3998,10 @@ function buildVocabItem(entry, now) {
 // idx（1.5.0 可选）：normalizeWord→item 索引，批量导入免逐条 find（O(n²)→O(n)），传入方负责维护。
 function mergeVocabEntry(list, entry, now, idx) {
   entry = entry || {};
-  // 1.5.2：视频时间戳随合并刷新——同一词再次收藏时以最新携带的合法 t 为准（未携带则保留旧值）
-  const t = validVocabT(entry.t);
+  const t = validVocabT(entry.t != null ? entry.t : entry.videoTime);
+  const url = safeHttpUrl(entry.url || entry.sourceUrl);
+  const jlpt = normJlptLevel(entry.jlpt);
+  const pitch = String(entry.pitch || '').trim().slice(0, 40);
   const key = normalizeWord(entry.word);
   const existing = key ? (idx ? (idx.get(key) || null) : list.find(function (x) {
     return normalizeWord(x.word) === key;
@@ -3913,26 +4011,32 @@ function mergeVocabEntry(list, entry, now, idx) {
     existing.savedCount = (existing.savedCount || 1) + 1;
     existing.updatedAt = now;
     if (t != null) existing.t = t;
-    // 选义项收藏（forceMeaning，1.3.0）：用户明确挑了义项，无条件覆盖；常规收藏仍取更长释义
+    if (pitch && !existing.pitch) existing.pitch = pitch;
+    if (jlpt && !existing.jlpt) existing.jlpt = jlpt;
+    if (entry.sourceType && !existing.sourceType) existing.sourceType = String(entry.sourceType).slice(0, 24);
     if (entry.forceMeaning && entry.meaning) {
       existing.meaning = entry.meaning;
     } else if (entry.meaning && (!existing.meaning || existing.meaning.length < entry.meaning.length)) {
       existing.meaning = entry.meaning;
     }
-    if (entry.kana) existing.kana = entry.kana;
+    if (entry.kana || entry.reading) existing.kana = String(entry.kana || entry.reading).slice(0, 120);
     if (entry.pos) existing.pos = entry.pos;
     if (Array.isArray(entry.senses) && entry.senses.length) existing.senses = entry.senses;
-    if (entry.sentence) {
-      const bag = [entry.sentence, existing.sentence].concat(existing.sentences || []).filter(Boolean);
+    const sent = entry.sentence || entry.contextSentence;
+    if (sent) {
+      const bag = [sent, existing.sentence].concat(existing.sentences || []).filter(Boolean);
       existing.sentences = bag.filter(function (s, i) { return bag.indexOf(s) === i; }).slice(0, 5);
-      existing.sentence = entry.sentence;
+      existing.sentence = sent;
     }
-    // 1.6.3 标签合并（并集归一）：携带非空 tags 时并入既有标签；未携带（undefined/空）不动
-    if (Array.isArray(entry.tags) && entry.tags.length) {
-      existing.tags = normalizeTags([].concat(Array.isArray(existing.tags) ? existing.tags : [], entry.tags));
+    const extraTags = [].concat(
+      Array.isArray(entry.tags) ? entry.tags : (typeof entry.tags === 'string' ? normalizeTags(entry.tags) : []),
+      inferAutoVocabTags(entry)
+    );
+    if (extraTags.length) {
+      existing.tags = normalizeTags([].concat(Array.isArray(existing.tags) ? existing.tags : [], extraTags));
     }
-    if (entry.title) existing.title = String(entry.title).slice(0, 300);
-    if (entry.url) existing.url = safeHttpUrl(entry.url);
+    if (entry.title || entry.sourceTitle) existing.title = String(entry.title || entry.sourceTitle).slice(0, 300);
+    if (url) existing.url = url;
     return { item: existing, created: false };
   }
 
@@ -4239,7 +4343,7 @@ function googlePosZh(pos) {
 
 /** Google gtx 接口：整句翻译 + 单词词典义项 + 罗马字注音 */
 async function googleTranslate(q, forceJa) {
-  const sl = forceJa && hasJapanese(q) ? 'ja' : 'auto';
+  const sl = hasJapanese(q) ? 'ja' : 'auto';
   const url =
     'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + sl +
     '&tl=zh-CN&dt=t&dt=bd&dt=rm&dj=1&q=' +
@@ -4319,7 +4423,7 @@ async function llmExplainWord(word, sentence, settings) {
         {
           role: 'system',
           content:
-            '你是日语助教。解释给出的日语单词（结合上下文句子）。只输出 JSON：{"meaning":"中文核心义（短）","reading":"假名读音","pos":"词性"}',
+            '你是精通现代日语、网络用语(X/VTuber/直播弹幕)与口语约音的日语助教。结合上下文句子解释给出的日语词，若为网络/口语俚语优先给出地道中文义。只输出 JSON：{"meaning":"中文核心义（短）","reading":"假名读音","pos":"词性"}',
         },
         { role: 'user', content: 'word: ' + word + (sentence ? '\nsentence: ' + sentence : '') },
       ],
@@ -4343,7 +4447,7 @@ async function llmTranslateSentence(text, settings) {
       model: settings.llmModel || 'gpt-4o-mini',
       temperature: 0.2,
       messages: [
-        { role: 'system', content: '把用户给出的日语翻译成流畅中文。只输出译文，不要解释。' },
+        { role: 'system', content: '你是精通现代日语新闻、X推文、动漫与直播口语/网络俚语的专业译者。把日语准确、自然地译为流畅中文，保留说话人语气与网络梗本意（如草=笑死、推し=本命/主推）。只输出译文，不要解释。' },
         { role: 'user', content: String(text || '').slice(0, 3000) },
       ],
     }),
@@ -4423,7 +4527,7 @@ async function llmTranslateSentenceStream(text, settings, onChunk) {
       temperature: 0.2,
       stream: true,
       messages: [
-        { role: 'system', content: '把用户给出的日语翻译成流畅中文。只输出译文，不要解释。' },
+        { role: 'system', content: '你是精通现代日语新闻、X推文、动漫与直播口语/网络俚语的专业译者。把日语准确、自然地译为流畅中文，保留说话人语气与网络梗本意（如草=笑死、推し=本命/主推）。只输出译文，不要解释。' },
         { role: 'user', content: String(text || '').slice(0, 3000) },
       ],
     }),
@@ -4646,11 +4750,12 @@ function isSingleWord(w) {
   return !!s && !/[\s。！？!?]/.test(s) && s.length <= 40;
 }
 
-// —— 在线竞速（v1.2.4：首选胜出即返回）——
-// 新逻辑：Google（自带 1.2s 超时）成功立即采用；失败/超时才收已在飞的 clients5（≤3s）；
-// 无 Google 任务（provider=mymemory 或 10 分钟降级期）时直接收 clients5。
-// 返回 { g, c5, errors }；g = Google 富结果（译文+义项），c5 = clients5 纯译文。
+// —— 在线竞速（v1.9.0：委托 sw-translate.js 错峰对冲 Google/Edge/clients5 + AbortController；测试沙箱无 sw-translate 时回落内联竞速）——
 async function raceOnlineSources(q, opts) {
+  const tr = typeof globalThis !== 'undefined' && globalThis.__JP_SW_TRANSLATE__;
+  if (tr && typeof tr.raceOnlineSourcesV2 === 'function') {
+    return await tr.raceOnlineSourcesV2(q, opts);
+  }
   const isWord = !!(opts && opts.isWord);
   const source = (opts && opts.source) || 'auto';
   const errors = [];
@@ -4663,10 +4768,7 @@ async function raceOnlineSources(q, opts) {
     if (isWord) return !!text && !isBadWordMeaning(q, text);
     return !!text && !isUselessMeaning(q, text);
   };
-  let g = null;
-  let c5 = null;
-  let gJob = null;
-  let c5Job = null;
+  let g = null, c5 = null, gJob = null, c5Job = null;
   if (source !== 'mymemory' && (source === 'google' || Date.now() >= googleDownUntil)) {
     gJob = Promise.race([
       googleTranslate(q, isWord).then(
@@ -4674,8 +4776,6 @@ async function raceOnlineSources(q, opts) {
         (e) => { googleTimeoutStreak = 0; markGoogleDown(e); return { ok: false, err: e }; }
       ),
       sleep(1200).then(() => {
-        // 1.5.0：竞速超时=挂起型失败（无 HTTP 响应，markGoogleDown 的 /HTTP \d+/ 豁免拦不住它），
-        // 连续 3 次才断路 10 分钟；收到真实响应（成功或失败）即清零，偶发抖动不断路
         googleTimeoutStreak++;
         const err = new Error('主源等待超时（本次跳过）');
         if (googleTimeoutStreak >= 3) markGoogleDown(err);
@@ -4683,20 +4783,13 @@ async function raceOnlineSources(q, opts) {
       }),
     ]);
   }
-  // 1.5.0：provider=google 强制档也并行发出 clients5——Google 失败（请求失败/竞速超时/
-  // 熔断开着仍连败）时收已在飞的 c5Job 结果兜底，而不是直接失败返回；Google 成功时
-  // 照旧优先采用富结果，clients5 结果弃用（与 auto 档同一套收取逻辑）
   if (source === 'auto' || source === 'google') {
-    c5Job = capped(clients5Translate(q), 3000).then(
-      (text) => ({ ok: true, text }),
-      (e) => ({ ok: false, err: e })
-    );
+    c5Job = capped(clients5Translate(q), 3000).then((text) => ({ ok: true, text }), (e) => ({ ok: false, err: e }));
   }
   if (gJob) {
     const gr = await gJob;
-    if (gr.ok && gAccept(gr.g)) {
-      g = gr.g;
-    } else {
+    if (gr.ok && gAccept(gr.g)) g = gr.g;
+    else {
       errors.push('google: ' + String((gr.err && gr.err.message) || gr.err || '无结果'));
       if (c5Job) {
         const cr = await c5Job;
@@ -4712,10 +4805,10 @@ async function raceOnlineSources(q, opts) {
   return { g: g, c5: c5, errors: errors };
 }
 
-/** 单词查询：个人词库 → 收藏 → 网络（Google ∥ clients5 并行，MyMemory 兜底）→ 沉淀个人词库 */
+const WORD_INFLIGHT = new Map(); // 单飞去重：同词并发查词共享一次网络/词典执行
+
+/** 单词查询：热词预热 → 内置词典+俚语层 → 扩展分片(≤120ms) → 专名 → 个人/收藏 → 免费多引擎级联 */
 async function translateWord(word, settings, sentence) {
-  // 整段划词（>80 字符）必须保留全文，否则译文只覆盖前 80 字；
-  // 上限 1800 与 Google 主源的 q 截断一致。单词仍走 normalizeWord 的 80 字符上限。
   const raw = String(word || '');
   const w = raw.length > 80
     ? raw.trim().replace(/^[^\p{L}\p{N}ー々〆]+|[^\p{L}\p{N}ー々〆]+$/gu, '').slice(0, 1800)
@@ -4723,83 +4816,116 @@ async function translateWord(word, settings, sentence) {
   const out = { word: w, kana: '', pos: '', meaning: '', senses: [], source: '', errors: [] };
   if (!w) return out;
 
-  // 1.6.0 缓存键去句子维度（词典路径）：旧键 'w|词|句前80' 让同词不同句各存一份完整
-  // 结果。词典命中输出全部由词条/词头派生，与 sentence 输入无关，改用 'w|' + w 键存取
-  //（结果不含 ctxSense 等句子相关字段，CONTEXT_SENSE 走独立 CTX_CACHE 不混入本缓存）；
-  // 在线路径可能受句子影响（LLM 兜底释义带语境）键保持原样；LRU 上限逻辑亦不动。
+  // v1.9.0：SW 冷启动首次查询先等热词 LRU 快照回灌（≤80ms），命中即免等 14MB 词典解析
+  if (!LOOKUP_CACHE.size && LOOKUP_LRU_PRELOAD_PROMISE) {
+    await Promise.race([LOOKUP_LRU_PRELOAD_PROMISE, sleep(80)]).catch(function () {});
+  }
+
   const ckey = 'w|' + w + '|' + String(sentence || '').slice(0, 80);
-  const dictKey = 'w|' + w; // 1.6.0 词典路径专用键（句子无关）
-  const hit = cacheGet(ckey) || cacheGet(dictKey); // 先精确句境键，再词典词级键
+  const dictKey = 'w|' + w;
+  const hit = cacheGet(ckey) || cacheGet(dictKey);
   if (hit) return hit;
 
-  const single = isSingleWord(w);
+  const flightKey = 'tw|' + ckey;
+  if (WORD_INFLIGHT.has(flightKey)) return WORD_INFLIGHT.get(flightKey);
+  const job = translateWordInner(w, settings, sentence, ckey, dictKey, out);
+  WORD_INFLIGHT.set(flightKey, job);
+  try { return await job; } finally { WORD_INFLIGHT.delete(flightKey); }
+}
 
-  // ⓪ 内置词典（第一优先：离线、读音/义项权威，也天然屏蔽旧缓存污染）；
-  //    活用形（て形/た形/ます形等）先还原成原形再查，还原命中时读音/义项取自原形词条。
-  //    汉字层/音调层与核心词典并行加载（文件小），命中时附带 JLPT/频率/例句/音调/汉字卡。
+async function translateWordInner(w, settings, sentence, ckey, dictKey, out) {
+  const single = isSingleWord(w);
+  const DC = dictCoreOf();
+  const slangHit = (single && DC && typeof DC.lookupSlangEntry === 'function') ? DC.lookupSlangEntry(w) : null;
+  const slangSense = slangHit ? {
+    pos: slangHit.pos || '网络用语',
+    terms: String(slangHit.meaning || '').split(/[；;]/).filter(Boolean).slice(0, 6),
+    tags: ['网络/口语'],
+    field: [],
+    ctx: slangHit.ctx || '',
+  } : null;
+
   const applyLocalHit = async function (hit, lemma, srcTag) {
-    out.senses = sensesFromLocal(hit, 20); // 1.3.1：10→20，多义项动词（掛ける等）不再被截断
+    out.senses = sensesFromLocal(hit, 20);
+    if (slangSense) out.senses.unshift(slangSense); // 网络/X 俚语置顶，传统义项完整保留在下
     const firstTerm = out.senses[0] && out.senses[0].terms && out.senses[0].terms[0];
     out.meaning = firstTerm || (out.senses[0] && out.senses[0].terms.join('；')) || '';
-    out.kana = (hit.k && hit.k[0]) || '';
-    out.pos = hit.p || '';
+    out.kana = (hit.k && hit.k[0]) || (slangHit && slangHit.kana) || '';
+    out.pos = slangHit ? (slangHit.pos || hit.p || '') : (hit.p || '');
     out.jlpt = hit.j || 0;
     out.frq = hit.r || 0;
-    out.examples = Array.isArray(hit.ex) ? hit.ex.slice(0, 3) : []; // 1.3.3：例句上限 2→3，si（义项号）随对象透传
-    out.xref = hit.xr || null; // 1.3.5：参见(see)/反义(ant) 关系，词条内可点击跳转
+    out.examples = Array.isArray(hit.ex) ? hit.ex.slice(0, 3) : [];
+    out.xref = hit.xr || null;
     if (!out.examples.length) {
-      const stored = await getStoredExamples(w); // LLM 现生成的例句（若已沉淀）
+      const stored = await getStoredExamples(w);
       if (stored) out.examples = stored;
     }
-    out.source = lemma ? srcTag + '+' + lemma : srcTag;
+    out.source = slangHit ? ('slang+' + (lemma ? srcTag + '+' + lemma : srcTag)) : (lemma ? srcTag + '+' + lemma : srcTag);
     out.lemma = lemma || '';
-    out.pitch = pitchFor(w, out.kana, lemma || '', lemma && hit.k && hit.k[0] ? hit.k[0] : '');
-    // 词头首个汉字的信息卡（气泡里点汉字可查音訓読み/部首/画数）
+    out.pitch = pitchFor(w, out.kana, lemma || '', lemma && hit.k && hit.k[0] ? hit.k[0] : '', hit.w);
     const mch = w.match(/[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/);
     out.kanji = mch ? kanjiInfo(mch[0]) : null;
-    out.kanjiList = kanjiListFor(w); // 构成分解（1.3.2）
-    if (!out.etymon && lemma) out.etymon = etymonLookup(lemma); // 变形词用原形补查词源
-    cacheSet(dictKey, out); // 1.6.0：词典命中与句子无关，存词级键（同词不同句共享一份）
-    // 词条无例句且 LLM 可用：后台现造 1 条并沉淀（不阻塞本次响应）
+    out.kanjiList = kanjiListFor(w);
+    if (!out.etymon && lemma) out.etymon = etymonLookup(lemma);
+    cacheSet(dictKey, out);
     if (!out.examples.length) maybeGenerateExamples(w, hit, lemma || '', sentence, settings, out);
     return out;
   };
 
   if (single) {
-    // 词源表只在词含片假名时才需要（键全为片假名词头）。
-    // 1.4.8：fire-and-forget 会让冷启动后首个片假名词永久丢词源标注——改为 capped 600ms 尽力等待：
-    // 通常 ~300ms 解析完即带上标注；极端慢盘超时本次不带，后续查询免费命中。
     const needEtymon = /[\u30A0-\u30FF]/.test(w);
-    // 1.5.0：首查不被 kanji/pitch 词典强同步阻塞——核心 loadLocalDict 必须等待，
-    // kanji/pitch 尽力等 400ms，超时不阻塞首答（pitchFor/kanjiInfo 对未加载已有 null 降级）
-    const map = await loadLocalDict();
-    await Promise.race([Promise.all([loadKanjiDict(), loadPitchDict()]), sleep(400)]);
-    if (needEtymon && !ETYMON_DICT) await capped(loadEtymonDict(), 600).catch(() => {});
+    // v1.9.0 并行冷启动：主词典、汉字、音调、词源同步起跑，消除串行 +400ms/+600ms 瀑布等待
+    const dictP = loadLocalDict();
+    const auxP = Promise.all([
+      loadKanjiDict().catch(function () {}),
+      loadPitchDict().catch(function () {}),
+      needEtymon && !ETYMON_DICT ? loadEtymonDict().catch(function () {}) : Promise.resolve(),
+    ]);
+    const map = await dictP;
+    await Promise.race([auxP, sleep(350)]);
     out.etymon = needEtymon ? etymonLookup(w) : '';
-    const found = localDictLookupInflected(w, map);
+    let found = localDictLookupInflected(w, map);
+    if ((!found.entry || !Array.isArray(found.entry.s) || !found.entry.s.length) && DC && typeof DC.normalizeSpokenJapanese === 'function') {
+      const spNorm = DC.normalizeSpokenJapanese(w);
+      if (spNorm && spNorm !== w) found = localDictLookupInflected(spNorm, map);
+    }
     const hit = found.entry;
     if (hit && Array.isArray(hit.s) && hit.s.length) {
       return applyLocalHit(hit, found.lemma, 'dict');
     }
+    // 命中内置网络/X/VTuber 俚语库但常用表无词条（てぇてぇ/推し/エモい/バズる/沼る 等）→ 离线秒出！
+    if (slangHit && slangSense) {
+      out.senses = [slangSense];
+      out.meaning = slangHit.meaning;
+      out.kana = slangHit.kana || '';
+      out.pos = slangHit.pos || '网络用语';
+      out.source = 'slang';
+      out.pitch = pitchFor(w, out.kana);
+      const mch = w.match(/[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/);
+      out.kanji = mch ? kanjiInfo(mch[0]) : null;
+      out.kanjiList = kanjiListFor(w);
+      cacheSet(dictKey, out);
+      return out;
+    }
   }
 
-  // ⓪.5 扩展词典层：已加载则同步查（Map O(1)，不拖慢响应）；未加载则后台触发
-  //      加载，本次查询不等待、照旧走在线源，加载完成后此类词起离线秒出
+  // ⓪.5 扩展词典层：分片模式下先等目标分片（≤120ms，本地文件约 10ms）避免无谓走 500ms 在线机翻
   if (single) {
+    if (!EXT_DICT) await Promise.race([loadExtDict(), sleep(80)]).catch(function () {});
     if (EXT_DICT) {
+      if (EXT_DICT.__jpSharded) {
+        const b = extBucket(w);
+        if (!EXT_SHARDS.has(b)) await Promise.race([loadExtShard(b), sleep(120)]).catch(function () {});
+      }
       const found = localDictLookupInflected(w, EXT_DICT);
       const hit = found.entry;
       if (hit && Array.isArray(hit.s) && hit.s.length) {
         return applyLocalHit(hit, found.lemma, 'ext');
       }
-    } else {
-      loadExtDict(); // 火后不理：本次走在线，下次起受益
     }
   }
 
-  // ⓪.7 专有名词层（JMnedict 汉字表记人名/地名/企业/车站）：词典两层都未命中才查；
-  //      未加载则后台触发加载（同扩展词典的火后不理策略）。
-  //      纯假名查询额外走 reb 副索引（ゆき → 人名「由紀」等），命中回主索引取全条目
+  // ⓪.7 专有名词层（JMnedict 汉字表记人名/地名/企业/车站）
   if (single) {
     if (NAMES_LIST) {
       let nm = namesLookup(w);
@@ -4808,13 +4934,10 @@ async function translateWord(word, settings, sentence) {
           const pair = namesKanaLookup(w);
           if (pair) nm = namesLookup(pair[2]) || null;
         } else {
-          loadNamesKanaDict(); // 火后不理：本次走在线，下次起假名人名离线秒出
+          loadNamesKanaDict();
         }
       }
       if (nm) {
-        // 1.5.3：类别先过中文映射（英文类别不再直接当释义展示）；罗马字降为副标注——
-        // 数据格式 [keb, reb, 类别, 罗马字]，现行数据集第 4 位与类别同值（无罗马字），
-        // 仅当第 4 位是不同于类别的 ASCII 串时视为罗马字，拼为「人名 · Suga Yoshihide」式副标注
         const catRaw = String(nm[2] || '').trim();
         const cat = nameCatZh(catRaw);
         const romRaw = String(nm[3] || '').trim();
@@ -4826,7 +4949,7 @@ async function translateWord(word, settings, sentence) {
         out.pos = cat;
         out.source = 'names';
         out.pitch = pitchFor(w, out.kana);
-        cacheSet(dictKey, out); // 1.6.0：人名/地名条目与句子无关，存词级键
+        cacheSet(dictKey, out);
         return out;
       }
     } else {
@@ -4834,13 +4957,7 @@ async function translateWord(word, settings, sentence) {
     }
   }
 
-  // ③.5 假名预取：含汉字的词要走 jisho（≤1.5s），与个人词库/收藏/网络竞速并行，
-  //      不再串行在网络结果之后（v1.2.4）。假名词/片假名词本地即出，无需网络。
-  const kanaP = (single && !out.kana && localKana(w) === null)
-    ? getKana(w)
-    : Promise.resolve(null);
-
-  // ① 个人词库（查过的词，含 SW 重启后）；义项缺失或译文可疑时不短路，继续走在线刷新
+  // ① 个人词库 & ② 已收藏生词（先查本地缓存，命中且有假名时不再误打 jisho.org！）
   if (single) {
     try {
       const p = await getPersonalEntry(w);
@@ -4853,18 +4970,13 @@ async function translateWord(word, settings, sentence) {
         out.sameGlyph = !!p.same || sameGlyphMeaning(w, p.meaning);
         if (!out.kana) {
           const k = await getKana(w);
-          if (k) {
-            out.kana = k;
-            p.kana = k;
-            await setPersonal(w, p); // O(1) 单键写回 + 索引同步（1.3.0 单键化 / 1.6.1 jpIndex）
-          }
-          if (k === null) return out; // 假名未知：不写缓存，下次重试
+          if (k) { out.kana = k; p.kana = k; await setPersonal(w, p); }
+          if (k === null) return out;
         }
         cacheSet(ckey, out);
         return out;
       }
     } catch (_) {}
-    // ② 已收藏生词
     try {
       const saved = await findWord(w);
       if (saved && saved.meaning && !isBadWordMeaning(w, saved.meaning)) {
@@ -4877,7 +4989,7 @@ async function translateWord(word, settings, sentence) {
         if (!out.kana) {
           const k = await getKana(w);
           if (k) out.kana = k;
-          if (k === null) return out; // 假名未知：不写缓存，下次重试
+          if (k === null) return out;
         }
         cacheSet(ckey, out);
         return out;
@@ -4885,56 +4997,46 @@ async function translateWord(word, settings, sentence) {
     } catch (_) {}
   }
 
+  // ③.5 假名预取：仅在确实需要走在线源且含汉字时启动（不再提前误打 jisho 或重复调用）
+  const kanaP = (single && !out.kana && localKana(w) === null)
+    ? getKana(w)
+    : Promise.resolve(null);
+
   const source = settings.provider || 'auto';
-
-  // ③ 可选 LLM（本地 ollama / OpenAI 兼容端点）——调用点已挪到所有在线源之后：
-  //    联网时 Google 优先保证速度，在线源全部失败或断网时才落到本机模型
   const canLLM = llmReady(settings);
+  const mtQuery = (DC && typeof DC.normalizeSpokenJapanese === 'function') ? DC.normalizeSpokenJapanese(w) : w;
 
-  // ④ 网络翻译并行竞速：Google（富结果：义项+注音）与 clients5（纯译文，国内直连可达）
-  //    同时发出；Google 最多等 1.2s，成功优先用其富结果否则 clients5；MyMemory 只在双败时兜底；
-  //    断网（navigator.onLine === false）时整段跳过，直接落到本机模型。
+  // ④ 免费多引擎在线级联（Google gtx / Edge Neural / clients5 / MyMemory）
   if (navigator.onLine) {
-    // MyMemory 延迟 1 秒加入（1.3.0）：与主竞速并行发出，不再等两源全败才串行启动，
-    // 最坏路径 ~9s → ~6s；Google/clients5 任一成功就轮不到它（保住质量优先级）。
-    // 1.3.1：主源出结果即取消定时器；promise 预挂 no-op catch（主源成功后无人 await，防 Uncaught）。
     let mmTimer = null;
     const mmJob = (source !== 'google')
       ? new Promise(function (resolve, reject) {
-          mmTimer = setTimeout(function () { capped(myMemoryTranslate(w), 5000).then(resolve, reject); }, 1000);
+          mmTimer = setTimeout(function () { capped(myMemoryTranslate(mtQuery), 5000).then(resolve, reject); }, 1200);
         })
       : null;
     if (mmJob) mmJob.catch(function () {});
-    const race = await raceOnlineSources(w, { isWord: true, source: source });
+    const race = await raceOnlineSources(mtQuery, { isWord: true, source: source });
     for (const e of race.errors) out.errors.push(e);
     const g = race.g;
+    const edge = race.edge;
     const c5 = race.c5;
     if (g) {
       const gMeaning = String(g.text || '').trim();
       const firstSenseTerm = g.senses && g.senses[0] && g.senses[0].terms && g.senses[0].terms[0];
       if (!out.meaning) {
-        if (gMeaning) {
-          out.meaning = gMeaning;
-          out.sameGlyph = sameGlyphMeaning(w, gMeaning);
-        } else if (firstSenseTerm) {
-          out.meaning = firstSenseTerm;
-          out.sameGlyph = sameGlyphMeaning(w, firstSenseTerm);
-        }
+        if (gMeaning) { out.meaning = gMeaning; out.sameGlyph = sameGlyphMeaning(w, gMeaning); }
+        else if (firstSenseTerm) { out.meaning = firstSenseTerm; out.sameGlyph = sameGlyphMeaning(w, firstSenseTerm); }
       }
       out.senses = g.senses || [];
       out.source = out.source ? out.source + '+google' : 'google';
+    } else if (edge) {
+      if (!out.meaning) { out.meaning = edge; out.sameGlyph = sameGlyphMeaning(w, edge); }
+      out.source = out.source ? out.source + '+edge' : 'edge';
     } else if (c5) {
-      if (!out.meaning) {
-        out.meaning = c5;
-        out.sameGlyph = sameGlyphMeaning(w, c5);
-      }
+      if (!out.meaning) { out.meaning = c5; out.sameGlyph = sameGlyphMeaning(w, c5); }
       out.source = out.source ? out.source + '+clients5' : 'clients5';
     }
-
-    // 主源已出结果（1.3.1）：MyMemory 不再需要，取消还没发出的请求
     if (out.meaning && mmTimer) { clearTimeout(mmTimer); mmTimer = null; }
-
-    // ⑤ MyMemory 兜底：延迟加入的那单在此收取（1.3.0）
     if (!out.meaning && mmJob) {
       try {
         const m = await mmJob;
@@ -4949,9 +5051,7 @@ async function translateWord(word, settings, sentence) {
     }
   }
 
-  // ⑤.5 本机模型最后兜底：联网时在线源全部失败才轮到；断网时短路直达这里。
-  //     整段选区走整句翻译提示词；单词才走「单词释义」提示词
-  //     1.5.0：LLM 请求 capped 封顶（单词 15s / 整句 20s），超时走 catch 回落失败路径（errors 记录）。
+  // ⑤.5 本机模型最后兜底
   if (canLLM && !out.meaning) {
     try {
       const llm = single
@@ -4969,7 +5069,6 @@ async function translateWord(word, settings, sentence) {
     }
   }
 
-  // ⑥ 假名读音（平假名）：单词才查；预取结果在此收取（与网络并行，不再额外等待）
   let kanaUnknown = false;
   if (single && !out.kana) {
     const k = await kanaP;
@@ -4977,7 +5076,6 @@ async function translateWord(word, settings, sentence) {
     kanaUnknown = k === null && localKana(w) === null;
   }
 
-  // ⑦ 汉字卡附带（词典未命中的在线路径也提供点查入口）
   if (single && !out.kanji) {
     try {
       await loadKanjiDict();
@@ -4988,29 +5086,26 @@ async function translateWord(word, settings, sentence) {
   }
 
   if (single && out.meaning) await rememberWord(w, out);
-  if (kanaUnknown) return out; // 假名未知：不写缓存，下次重试
-  if (out.meaning) cacheSet(ckey, out); // 空结果不进内存缓存，保证重试是真重试
+  if (kanaUnknown) return out;
+  if (out.meaning) cacheSet(ckey, out);
   return out;
 }
 
 async function translateSentence(text, settings) {
+  const tr = typeof globalThis !== 'undefined' && globalThis.__JP_SW_TRANSLATE__;
+  if (tr && typeof tr.translateSentenceV2 === 'function') {
+    return await tr.translateSentenceV2(text, settings);
+  }
   const q = String(text || '').trim();
   const out = { text: '', source: '', errors: [] };
   if (!q) return out;
-  const ckey = 's|' + q.slice(0, 200) + '|' + q.length; // 1.5.0：键尾并入长度，与 onConnect 流式路径同格式，防截断碰撞
+  const ckey = 's|' + q.slice(0, 200) + '|' + q.length;
   const hit = cacheGet(ckey);
   if (hit) return hit;
 
   const source = settings.provider || 'auto';
-
-  // LLM 兜底的调用点已挪到所有在线源之后（联网 Google 优先，断网直达模型）
   const canLLM = llmReady(settings);
-
-  // 并行竞速（与单词查询同策略）：Google 最多等 1.2 秒，clients5 同时发；
-  // 断网（navigator.onLine === false）时整段跳过，直接落到下面的本机模型
   if (navigator.onLine) {
-    // MyMemory 延迟 1 秒加入（1.3.0）：与主竞速并行，最坏路径 ~9s → ~6s。
-    // 1.3.1：主源出结果即取消定时器；promise 预挂 no-op catch 防 Uncaught
     let mmTimer = null;
     const mmJob = (source !== 'google')
       ? new Promise(function (resolve, reject) {
@@ -5020,43 +5115,24 @@ async function translateSentence(text, settings) {
     if (mmJob) mmJob.catch(function () {});
     const race = await raceOnlineSources(q, { isWord: false, source: source });
     for (const e of race.errors) out.errors.push(e);
-    if (race.g) {
-      out.text = race.g.text;
-      out.source = 'google';
-    } else if (race.c5) {
-      out.text = race.c5;
-      out.source = 'clients5';
-    }
-
-    // 主源已出结果（1.3.1）：MyMemory 不再需要，取消还没发出的请求
+    if (race.g) { out.text = race.g.text; out.source = 'google'; }
+    else if (race.edge) { out.text = race.edge; out.source = 'edge'; }
+    else if (race.c5) { out.text = race.c5; out.source = 'clients5'; }
     if (out.text && mmTimer) { clearTimeout(mmTimer); mmTimer = null; }
-
-    // MyMemory 兜底：延迟加入的那单在此收取（1.3.0）
     if (!out.text && mmJob) {
       try {
         const m = await mmJob;
-        if (m && !isUselessMeaning(q, m)) {
-          out.text = m;
-          out.source = 'mymemory';
-        }
-      } catch (e) {
-        out.errors.push('mymemory: ' + (e.message || e));
-      }
+        if (m && !isUselessMeaning(q, m)) { out.text = m; out.source = 'mymemory'; }
+      } catch (e) { out.errors.push('mymemory: ' + (e.message || e)); }
     }
   }
-
-  // 本机模型最后兜底：联网时在线源全部失败才轮到；断网时短路直达这里
-  // 1.5.0：capped 20s 封顶，LLM 端点挂起时超时走 catch 回落原失败路径
   if (canLLM && !out.text) {
     try {
       const t = await capped(llmTranslateSentence(q, settings), 20000);
-      if (t) out.text = t;
-      if (out.text) out.source = 'llm';
-    } catch (e) {
-      out.errors.push('llm: ' + (e.message || e));
-    }
+      if (t) { out.text = t; out.source = 'llm'; }
+    } catch (e) { out.errors.push('llm: ' + (e.message || e)); }
   }
-  if (out.text) cacheSet(ckey, out); // 空结果不进内存缓存，保证重试是真重试
+  if (out.text) cacheSet(ckey, out);
   return out;
 }
 
@@ -5222,6 +5298,7 @@ async function loadDecks() {
 // - deck：decks.json 指定单元词逐个 upsertWord 收藏（练习即正式学习），返回项带收藏后 id。
 // 每词随机一题型；LOCAL_DICT 直查未命中换下一词；题面 quiz/kana/listen/cloze 四类。
 const PR_KANJI_RE = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u3005\u3006]/;
+let _PR_POOL_DICT = null, _PR_POS_POOLS = null, _PR_ANY_POOL = null, _PR_LISTEN_POOLS = null;
 
 async function practiceGen(msg) {
   const n = Math.min(30, Math.max(1, Number(msg && msg.n) || 10));
@@ -5245,11 +5322,13 @@ async function practiceGen(msg) {
     return a;
   }
 
-  // —— 池（SW 生命周期构建一次；词典静态，缓存不会过期）——
-  // posPool：词性 → 去重义项数组；anyPool：全量义项；listenPool：r 档 → 词头数组
-  let posPools = null, anyPool = null, listenPools = null;
+  // —— 池（已提升至 SW 模块级缓存，整个 SW 生命周期仅构建一次，免每次重洗全词典）——
+  let posPools = _PR_POS_POOLS, anyPool = _PR_ANY_POOL, listenPools = _PR_LISTEN_POOLS;
   function ensurePools() {
-    if (posPools) return;
+    if (_PR_POOL_DICT === LOCAL_DICT && _PR_POS_POOLS) {
+      posPools = _PR_POS_POOLS; anyPool = _PR_ANY_POOL; listenPools = _PR_LISTEN_POOLS;
+      return;
+    }
     posPools = new Map();
     listenPools = { 1: [], 2: [], 3: [], u: [] };
     for (const [key, e] of LOCAL_DICT) {
@@ -5265,6 +5344,7 @@ async function practiceGen(msg) {
     anyPool = practiceShuffle(Array.from(new Set(Array.from(posPools.values()).flat())));
     posPools.forEach(function (v, k) { posPools.set(k, practiceShuffle(Array.from(v))); });
     for (const k of Object.keys(listenPools)) listenPools[k] = practiceShuffle(listenPools[k]);
+    _PR_POOL_DICT = LOCAL_DICT; _PR_POS_POOLS = posPools; _PR_ANY_POOL = anyPool; _PR_LISTEN_POOLS = listenPools;
   }
 
   // —— quiz 四选一：正确义=首义项截 40 字；干扰项 synHits 同组词首义（最强）→ 同词性随机 → 任意随机 ——
@@ -5677,24 +5757,51 @@ const SW_ROUTER_HANDLERS = {
   TRANSLATE_SENTENCE: async function (msg, res, sender) {
     return await translateSentence(msg.text || '', await getSettings());
   },
+  BATCH_TRANSLATE_SENTENCES: async function (msg, res, sender) {
+    const texts = (res && res.args && res.args.texts) || (Array.isArray(msg && msg.texts) ? msg.texts.slice(0, 60) : []);
+    const settings = await getSettings();
+    const tr = typeof globalThis !== 'undefined' && globalThis.__JP_SW_TRANSLATE__;
+    if (tr && typeof tr.batchTranslateSentences === 'function') {
+      return await tr.batchTranslateSentences(texts, settings);
+    }
+    const results = await Promise.all(texts.map(async function (t) {
+      const r = await translateSentence(t, settings);
+      return { text: String(t || ''), zh: (r && r.text) || '', engine: (r && r.source) || '', cached: Boolean(r && r.cached) };
+    }));
+    return { ok: true, results: results };
+  },
+  SPEAK_TTS: async function (msg, res, sender) {
+    const ttsMod = typeof globalThis !== 'undefined' && globalThis.__JP_SW_TTS__;
+    if (ttsMod && typeof ttsMod.speakTts === 'function') {
+      return await ttsMod.speakTts((res && res.args) || msg, await getSettings());
+    }
+    return { ok: false, fallbackWebSpeech: true };
+  },
+  STOP_TTS: async function () {
+    const ttsMod = typeof globalThis !== 'undefined' && globalThis.__JP_SW_TTS__;
+    if (ttsMod && typeof ttsMod.stopTts === 'function') return await ttsMod.stopTts();
+    return { ok: true };
+  },
   LOOKUP: async function (msg, res, sender) {
     const settings = await getSettings();
     const q = dictCoreOf().normalizeLookupMessageCore(msg);
     const r = await translateWord(q.word, settings, q.sentence);
-    // 查询历史：只记单词且查到结果的（整段划选/失败不记）
     if (r.word && r.word.length <= 40 && r.meaning && !/^查询失败|^扩展已更新/.test(String(r.meaning))) recordHistory(r.word, r);
-    // 1.5.0：附件并行化——grammar/syn/idiom/xref 一次 Promise.all 并行（各函数内部自带回落）
+    // v1.9.0：附件并行 + 150ms 封顶，防止冷启动首次查词被 6.2MB syn-cards / 1.2MB xref 拖卡
     if (r && r.meaning) {
-      const [grammar, syn, idiom, xm] = await Promise.all([
+      const attP = Promise.all([
         settings.grammarCard !== false ? grammarHits(q.sentence) : Promise.resolve(null),
         settings.synCard !== false ? synHits(r.word || '', r.lemma || '') : Promise.resolve(null),
         settings.idiomCard !== false ? idiomHits(q.sentence || q.word) : Promise.resolve(null),
-        xrefFor(r.word, { xr: r.xref || null, w: r.lemma ? [r.lemma] : [] }), // 词网扩量（1.4.4 任务C）
+        xrefFor(r.word, { xr: r.xref || null, w: r.lemma ? [r.lemma] : [] }),
       ]);
-      if (grammar) r.grammar = grammar;
-      if (syn) r.syn = syn;
-      if (idiom) r.idiom = idiom;
-      if (xm) r.xref = xm;
+      const att = await Promise.race([attP, sleep(150).then(function () { return null; })]);
+      if (att) {
+        if (att[0]) r.grammar = att[0];
+        if (att[1]) r.syn = att[1];
+        if (att[2]) r.idiom = att[2];
+        if (att[3]) r.xref = att[3];
+      }
     }
     return r;
   },
@@ -5794,6 +5901,9 @@ const SW_ROUTER_HANDLERS = {
   },
   LIVE_RING_SLICE_WAV: async function (msg, res, sender) { return await sliceLiveRingWav(res.args, sender); },
   LIVE_CUE_INGEST: async function (msg, res, sender) { return await ingestLiveCue(res.args.cue, msg.tabId, res.args.translate, sender); },
+  VOD_TRANSCRIPT_LOAD: async function (msg, res, sender) {
+    return typeof handleVodTranscriptLoad === 'function' ? await handleVodTranscriptLoad(msg, sender) : { ok: false, error: 'VOD_UNAVAILABLE' };
+  },
   ANKI_PUSH_MINING_CARD: async function (msg, res, sender) {
     setupAnkiDnrCorsRule();
     let cfg = {};
@@ -5905,11 +6015,15 @@ const SW_ROUTER_HANDLERS = {
     const r = await upsertWord(msg.entry || {});
     return { ok: true, created: r.created, item: r.item };
   },
-  // 1.6.9 Round19：影音舱「★ 存为裸句听力卡」（WAV 切片入 AudioClipStore + 16 桶合并保高）
+  // 1.6.9 Round19：影音舱「★ 存为裸句听力卡」（兼容 audioWavBase64 / wavBase64 / audio.dataUrl）
   ADD_VOCAB_WITH_AUDIO: async function (msg, res, sender) {
-    if (msg && !msg.audioWavBase64 && msg.audio && typeof msg.audio === 'object' && msg.audio.dataUrl) {
-      const e0 = msg.entry && typeof msg.entry === 'object' ? msg.entry : {};
-      msg = Object.assign({}, msg, { entry: Object.assign({ reading: e0.reading || e0.kana, contextSentence: e0.contextSentence || e0.sentence, sourceTitle: e0.sourceTitle || e0.title }, e0), audioWavBase64: msg.audio.dataUrl, durationMs: msg.durationMs || msg.audio.durationMs });
+    if (msg && !msg.audioWavBase64) {
+      if (typeof msg.wavBase64 === 'string' && msg.wavBase64) {
+        msg = Object.assign({}, msg, { audioWavBase64: msg.wavBase64 });
+      } else if (msg.audio && typeof msg.audio === 'object' && msg.audio.dataUrl) {
+        const e0 = msg.entry && typeof msg.entry === 'object' ? msg.entry : {};
+        msg = Object.assign({}, msg, { entry: Object.assign({ reading: e0.reading || e0.kana, contextSentence: e0.contextSentence || e0.sentence, sourceTitle: e0.sourceTitle || e0.title }, e0), audioWavBase64: msg.audio.dataUrl, durationMs: msg.durationMs || msg.audio.durationMs });
+      }
     }
     return await addVocabWithAudio(msg);
   },
@@ -6085,6 +6199,31 @@ const SW_ROUTER_HANDLERS = {
       return { ok: true, item: list[idx], prev: prev };
     });
   },
+  REVIEW_UNDO: async function (msg, res, sender) {
+    return await withVocabLock(async function () {
+      const list = await getVocab();
+      const id = (res && res.args && res.args.id) || (msg && msg.id);
+      const prev = (res && res.args && res.args.prev) || (msg && msg.prev);
+      const idx = list.findIndex(function (x) { return x && x.id === id; });
+      if (idx < 0 || !prev || typeof prev !== 'object') return { ok: false, error: 'not found' };
+      const restored = Object.assign({}, list[idx], {
+        stage: Number(prev.stage) || 0,
+        reviews: Number(prev.reviews) || 0,
+        lapses: Number(prev.lapses) || 0,
+        dueAt: prev.dueAt != null ? prev.dueAt : list[idx].dueAt,
+        lastReviewAt: prev.lastReviewAt,
+        graduated: Boolean(prev.graduated),
+        graduatedAt: prev.graduatedAt,
+        manualGraduated: prev.manualGraduated,
+        updatedAt: Date.now(),
+      });
+      if (prev.s != null) restored.s = prev.s; else delete restored.s;
+      if (prev.d != null) restored.d = prev.d; else delete restored.d;
+      list[idx] = restored;
+      await vCommit([restored]);
+      return { ok: true, item: restored };
+    });
+  },
   // 1.4.2 用户主权通道：手动毕业（保留 FSRS 参数）
   WORD_MASTER: async function (msg, res, sender) {
     return await withVocabLock(async function () {
@@ -6153,7 +6292,7 @@ const SW_ROUTER_HANDLERS = {
       pos: hit.p || '',
       senses: sensesFromLocal(hit, 20),
       examples: Array.isArray(hit.ex) ? hit.ex.slice(0, 6) : [],
-      pitch: pitchFor(w, kana, lemma, lemma && hit.k && hit.k[0] ? hit.k[0] : ''),
+      pitch: pitchFor(w, kana, lemma, lemma && hit.k && hit.k[0] ? hit.k[0] : '', hit.w),
       xref: await xrefFor(w, hit), // 1.4.4 任务C：词条内 xr + 独立索引合并
       kanjiList: kanjiListFor(w),
       jlpt: hit.j || 0,
@@ -6269,8 +6408,8 @@ const SW_ROUTER_HANDLERS = {
 // —— Round25（§4.1 Track A）：路由解析形状兜底（dict-core 不可得时触达）——
 // 冻结沙箱（无 importScripts）与极端加载失败保底：别名 + 守卫保真 + args=msg 透传
 //（参数规整/错误文案由 dict-core 权威面承担；生产 REQUIRED_FUNCTIONS 12 项审计保证在场）。
-const SW_ROUTE_OPEN_FALLBACK = new Set('GET_SETTINGS LOOKUP GRAMMAR_SCAN GET_HISTORY TRIM_WORD KANJI_LOOKUP SEGMENT_SENTENCE FORWARD_LOOKUP REVERSE_LOOKUP TRANSLATE_SENTENCE CONTEXT_SENSE ENRICH_WORD ADD_VOCAB ADD_VOCAB_WITH_AUDIO BATCH_LOOKUP_WORDS VERIFY_SW_DECOUPLING_STATE BATCH_SAVE_WORDS GET_SW_PERF_METRICS GET_FSRS_SCHEDULER_METRICS FIND_WORD GET_VOCAB LIST_VOCAB_TAGS UPDATE_VOCAB SAVE_AUDIO_CLIP GET_AUDIO_CLIP GET_SYNC_STATUS_LOG GET_SYNC_MERGE_SNAPSHOT LIST_SYNC_SNAPSHOTS GET_CUSTOM_GRAMMAR_CHUNKS CAPTURE_TAB_AUDIO_OFFSCREEN GET_DECKS GET_TODAY_COUNT GET_USER_SITES OPEN_SIDEPANEL GET_SYNC_STATUS GET_SYNC_TELEMETRY FURIGANA_ANNOTATE_BATCH BUBBLE_MARK_KNOWN NEWS_AI_EXPLAIN CAPTURE_VIDEO_FRAME_FALLBACK LIVE_ASR_STATUS LIVE_ASR_STATUS_UPDATE LIVE_RING_SLICE_WAV LIVE_CUE_INGEST ANKI_PUSH_MINING_CARD'.split(' '));
-const SW_ROUTE_EXT_FALLBACK = new Set('SAVE_SETTINGS CLEAR_HISTORY IMPORT_WORDS SET_VOCAB_TAGS RATE_VOCAB SET_VOCAB_STATE DELETE_VOCAB DELETE_AUDIO_CLIP SYNC_EXPORT_DELTA SYNC_MERGE_DELTA WEBDAV_SYNC_NOW CONFIGURE_SYNC_SCHEDULE CONFIGURE_AUTO_SYNC_ALARM ROLLBACK_LAST_SYNC_MERGE PRUNE_SYNC_SNAPSHOTS SAVE_CUSTOM_GRAMMAR_CHUNKS RECORD_SHADOWING_RESULT LIST_AUDIO_CLIPS GC_ORPHAN_AUDIO_CLIPS WORD_KNOWN WORD_UNKNOWN REVIEW_GRADE WORD_MASTER WORD_RESUME PRACTICE_GEN GET_DAILY_STATS CARD_DETAIL GET_PERSONAL_CANDIDATES DELETE_WORD CLEAR_VOCAB CLEAR_PERSONAL REGISTER_SITE UNREGISTER_SITE TEST_LLM TRIGGER_SYNC_RETRY RESOLVE_SYNC_CONFLICT LIVE_ASR_START LIVE_ASR_STOP'.split(' '));
+const SW_ROUTE_OPEN_FALLBACK = new Set('GET_SETTINGS LOOKUP GRAMMAR_SCAN GET_HISTORY TRIM_WORD KANJI_LOOKUP SEGMENT_SENTENCE FORWARD_LOOKUP REVERSE_LOOKUP TRANSLATE_SENTENCE BATCH_TRANSLATE_SENTENCES SPEAK_TTS STOP_TTS VOD_TRANSCRIPT_LOAD CONTEXT_SENSE ENRICH_WORD ADD_VOCAB ADD_VOCAB_WITH_AUDIO BATCH_LOOKUP_WORDS VERIFY_SW_DECOUPLING_STATE BATCH_SAVE_WORDS GET_SW_PERF_METRICS GET_FSRS_SCHEDULER_METRICS FIND_WORD GET_VOCAB LIST_VOCAB_TAGS UPDATE_VOCAB SAVE_AUDIO_CLIP GET_AUDIO_CLIP GET_SYNC_STATUS_LOG GET_SYNC_MERGE_SNAPSHOT LIST_SYNC_SNAPSHOTS GET_CUSTOM_GRAMMAR_CHUNKS CAPTURE_TAB_AUDIO_OFFSCREEN GET_DECKS GET_TODAY_COUNT GET_USER_SITES OPEN_SIDEPANEL GET_SYNC_STATUS GET_SYNC_TELEMETRY FURIGANA_ANNOTATE_BATCH BUBBLE_MARK_KNOWN NEWS_AI_EXPLAIN CAPTURE_VIDEO_FRAME_FALLBACK LIVE_ASR_STATUS LIVE_ASR_STATUS_UPDATE LIVE_RING_SLICE_WAV LIVE_CUE_INGEST ANKI_PUSH_MINING_CARD'.split(' '));
+const SW_ROUTE_EXT_FALLBACK = new Set('SAVE_SETTINGS CLEAR_HISTORY IMPORT_WORDS SET_VOCAB_TAGS RATE_VOCAB SET_VOCAB_STATE DELETE_VOCAB DELETE_AUDIO_CLIP SYNC_EXPORT_DELTA SYNC_MERGE_DELTA WEBDAV_SYNC_NOW CONFIGURE_SYNC_SCHEDULE CONFIGURE_AUTO_SYNC_ALARM ROLLBACK_LAST_SYNC_MERGE PRUNE_SYNC_SNAPSHOTS SAVE_CUSTOM_GRAMMAR_CHUNKS RECORD_SHADOWING_RESULT LIST_AUDIO_CLIPS GC_ORPHAN_AUDIO_CLIPS WORD_KNOWN WORD_UNKNOWN REVIEW_GRADE REVIEW_UNDO WORD_MASTER WORD_RESUME PRACTICE_GEN GET_DAILY_STATS CARD_DETAIL GET_PERSONAL_CANDIDATES DELETE_WORD CLEAR_VOCAB CLEAR_PERSONAL REGISTER_SITE UNREGISTER_SITE TEST_LLM TRIGGER_SYNC_RETRY RESOLVE_SYNC_CONFLICT LIVE_ASR_START LIVE_ASR_STOP'.split(' '));
 function resolveSwRouterActionFallback(msg, senderProfile) {
   const type = msg && typeof msg === 'object' && !Array.isArray(msg) ? msg.type : undefined;
   const action = type === 'SAVE_WORD' ? 'ADD_VOCAB' : (typeof type === 'string' ? type : '');

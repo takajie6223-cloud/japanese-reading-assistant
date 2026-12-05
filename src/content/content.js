@@ -42,8 +42,17 @@
     disabledSites: [],
     // 1.4.9：扩展级开关进默认表——GET_SETTINGS 失败/旧版漏发时不再静默降级
     enableLLM: false,
+    ttsEngine: 'auto',
     ttsVoiceName: '',
-    ttsRate: 0.95,
+    ttsRate: 1.0,
+    ttsSlowRate: 0.75,
+    // v1.9.0：零点击悬停查词修饰键（'shift' | 'alt' | 'none'，默认 'shift'）
+    hoverModifier: 'shift',
+    // v2.0.0：选中/点查/悬停单词时自动发音（默认开启，100% 免费）
+    autoSpeakOnSelect: true,
+    // v1.9.0：视频查词自动暂停/恢复 & 网页生词复现微标（100% 免费零配置）
+    autoPauseVideo: true,
+    vocabRecallGlow: false,
     // 1.5.2：整页注音默认关——本版开关只在页面右下角「ふ」按钮（不进设置页 UI），
     // 设置项预留，GET_SETTINGS 覆盖后可作为全局默认值
     furiganaOn: false,
@@ -54,6 +63,8 @@
   let bubble = null;
   let current = null;
   let lookupSeq = 0;
+  let lastAutoSpokenSeq = 0;
+  let autoSpeakHoverTimer = 0;
   let saving = false;
   let justShownAt = 0;
   let ignoreSelectUntil = 0;
@@ -243,7 +254,17 @@
             vpAudioBusy = false;
             return chrome.runtime.sendMessage({
               type: 'ADD_VOCAB_WITH_AUDIO',
-              entry: { word: String(word || ''), type: 'word' },
+              entry: {
+                word: String(word || ''),
+                type: 'word',
+                pitch: (current && current.result && current.result.pitch) || '',
+                jlpt: (current && current.result && current.result.jlpt) || '',
+                sourceUrl: (current && current.url) || location.href,
+                sourceTitle: (current && current.title) || document.title || '',
+                sourceType: vpPlatform(),
+                videoTime: typeof videoTime === 'number' && isFinite(videoTime) ? videoTime : ytVideoTimestamp(),
+              },
+              audioWavBase64: ringRes.dataUrl,
               audio: {
                 dataUrl: ringRes.dataUrl,
                 mimeType: 'audio/wav',
@@ -824,12 +845,14 @@
   font-size: 14px;
   line-height: 1.5;
   opacity: 0;
-  transition: opacity 0.08s ease;
+  transform: translate3d(0, 4px, 0) scale(0.985);
+  transition: opacity 0.12s ease, transform 0.12s cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: opacity, transform;
   pointer-events: none;
   box-sizing: border-box;
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans', 'Microsoft YaHei', sans-serif;
 }
-.jp-bubble.jp-show { opacity: 1; pointer-events: auto; }
+.jp-bubble.jp-show { opacity: 1; transform: translate3d(0, 0, 0) scale(1); pointer-events: auto; }
 .jp-head {
   font-size: 17px;
   font-weight: 600;
@@ -854,6 +877,14 @@
 }
 .jp-speak-btn:hover { color: #1c1b22; background: #f1f1f6; transform: scale(1.08); }
 .jp-speak-btn svg { display: block; width: 16px; height: 16px; }
+.jp-speak-slow-btn {
+  all: unset; box-sizing: border-box; flex: none; cursor: pointer;
+  border-radius: 7px; padding: 3px 6px; margin-top: 2px;
+  font-size: 11px; font-weight: 600; color: #7d7d88; background: #f3f3f8;
+  border: 1px solid #e4e4ec; line-height: 1.3;
+  transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+.jp-speak-slow-btn:hover { color: #4f46e5; background: #eef0ff; border-color: #c7cbff; }
 .jp-head.jp-long { font-size: 13.5px; font-weight: 500; line-height: 1.45; max-height: 110px; overflow: auto; }
 .jp-reading { color: #7d7d88; font-size: 12px; margin: 0 0 6px; }
 .jp-pitch { color: #8a6d1a; margin-left: 6px; }
@@ -1086,12 +1117,17 @@
 .jp-loading::after { content: '…'; }
 .jp-deep-wrap { position: relative; display: inline-flex; }
 .jp-menu {
-  position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 148px; z-index: 1;
-  background: #ffffff; border: 1px solid #e4e4ec; border-radius: 8px;
-  box-shadow: 0 4px 16px rgba(20, 20, 35, 0.14); overflow: hidden;
+  position: absolute; bottom: calc(100% + 6px); right: 0; min-width: 158px; z-index: 2;
+  background: #ffffff; border: 1px solid #e4e4ec; border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(20, 20, 35, 0.16); overflow: hidden; padding: 3px 0;
 }
-.jp-menu a { display: block; padding: 7px 12px; font-size: 13px; color: #1c1b22; text-decoration: none; }
-.jp-menu a:hover { background: #f1f1f6; color: #4f46e5; }
+.jp-menu a, .jp-menu .jp-menu-btn {
+  display: block; width: 100%; box-sizing: border-box; text-align: left;
+  padding: 7px 12px; font-size: 12.5px; color: #1c1b22; text-decoration: none;
+  background: transparent; border: none; cursor: pointer; font-family: inherit;
+}
+.jp-menu a:hover, .jp-menu .jp-menu-btn:hover { background: #f1f1f6; color: #4f46e5; }
+.jp-menu-sep { height: 1px; background: #ececf2; margin: 3px 0; }
 /* 本句义（1.3.0）：LLM 语境消歧高亮行，置于义项列表上方 */
 .jp-ctx-sense {
   font-size: 14px; line-height: 1.5; color: #1c1b22;
@@ -1107,27 +1143,72 @@
 .jp-pick { display: block; width: 100%; box-sizing: border-box; text-align: left; margin: 0 0 5px; font-size: 13px; }
 .jp-pick:last-child { margin-bottom: 0; }
 .jp-pick-rec { border: 1px solid #c7cbff; background: #eef0ff; }
-/* YouTube 双语字幕开关（1.3.0）：悬浮在页面右下角 */
+/* 可折叠悬浮条容器（v1.9.0）：将「ふ」「文」「対」收拢为右侧紧凑边缘胶囊，避免遮挡 X 右下角抽屉 */
+.jp-fab-dock {
+  position: fixed; right: 14px; bottom: 96px; z-index: 2147482999;
+  display: flex; flex-direction: column-reverse; align-items: center; gap: 7px;
+  pointer-events: auto;
+}
+.jp-fab-dock.jp-fab-on-x { bottom: 132px; right: 12px; }
+.jp-fab-items {
+  display: flex; flex-direction: column-reverse; align-items: center; gap: 7px;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.jp-fab-dock.jp-fab-collapsed .jp-fab-items {
+  opacity: 0; pointer-events: none; transform: translateY(8px) scale(0.92);
+  max-height: 0; overflow: hidden;
+}
+.jp-fab-dock.jp-fab-collapsed:hover .jp-fab-items,
+.jp-fab-dock.jp-fab-collapsed:focus-within .jp-fab-items {
+  opacity: 1; pointer-events: auto; transform: translateY(0) scale(1);
+  max-height: 160px; overflow: visible;
+}
+.jp-fab-handle {
+  width: 30px; height: 30px; border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92); border: 1px solid #e4e4ec;
+  box-shadow: 0 3px 10px rgba(20, 20, 35, 0.12);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 700; color: #4f46e5;
+  cursor: pointer; user-select: none; opacity: 0.72;
+  transition: opacity 0.15s ease, transform 0.15s ease, background 0.15s ease;
+}
+.jp-fab-dock:hover .jp-fab-handle, .jp-fab-dock:not(.jp-fab-collapsed) .jp-fab-handle { opacity: 1; }
+.jp-fab-handle:hover { transform: scale(1.06); background: #eef0ff; }
+/* 悬浮圆钮（保留 .jp-yt-toggle / .jp-furi / .jp-gram / .jp-bilingual 既有类名，供测试与状态高亮兼容） */
 .jp-yt-toggle {
-  position: fixed; right: 18px; bottom: 100px; z-index: 2147482999;
+  position: relative; z-index: 2147482999;
   width: 34px; height: 34px; border-radius: 50%;
   background: #ffffff; border: 1px solid #e4e4ec;
   box-shadow: 0 4px 14px rgba(20, 20, 35, 0.14);
   display: flex; align-items: center; justify-content: center;
   font-size: 14px; font-weight: 600; color: #55555f;
   cursor: pointer; user-select: none; pointer-events: auto;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 .jp-yt-toggle.jp-on { background: #4f46e5; border-color: #4f46e5; color: #fff; }
-/* 整页注音开关（1.5.2）：非 watch 页右下角「ふ」——复用 jp-yt-toggle 圆钮（fixed 右下、
-   z-index 与气泡协调、pointer-events:auto 不挡页面右键），仅补 hover 增亮反馈 */
 .jp-furi { font-size: 15px; }
-.jp-furi:hover { filter: brightness(1.08); box-shadow: 0 4px 18px rgba(20, 20, 35, 0.24); }
-/* 整页句型预标注开关（1.6.2）：非 watch 页右下角「文」圆钮，与「ふ」并排（ふ bottom:100px，
-   文在其上方 34+8=42px 处）；复用 jp-yt-toggle 圆钮外观。选择器带 .jp-yt-toggle 前缀限定
-   只作用于按钮——气泡内语法卡容器也叫 jp-gram（静态定位，bottom 对其无效果，双保险不误伤） */
-.jp-yt-toggle.jp-gram { bottom: 142px; font-size: 13px; }
-/* v1.8.0 整页双语段落对照开关「対」：置于「ふ」「文」上方 */
-.jp-yt-toggle.jp-bilingual { bottom: 184px; font-size: 13px; }
+.jp-furi:hover, .jp-yt-toggle:hover { filter: brightness(1.06); box-shadow: 0 4px 18px rgba(20, 20, 35, 0.22); transform: scale(1.05); }
+.jp-yt-toggle.jp-gram { font-size: 13px; }
+.jp-yt-toggle.jp-bilingual { font-size: 13px; }
+/* 生词复现轻量悬停胶囊（v1.9.0：不开启整页注音时也可对已收藏生词进行快速回顾与 1 键自评） */
+.jp-recall-pill {
+  position: fixed; z-index: 2147482998; max-width: 280px; box-sizing: border-box;
+  display: none; padding: 7px 10px; border-radius: 10px;
+  background: rgba(20, 20, 30, 0.94); border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #f1f5f9; font-size: 12px; line-height: 1.5;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4); pointer-events: auto;
+}
+.jp-recall-pill-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 3px; }
+.jp-recall-pill-w { font-weight: 700; color: #fde68a; font-size: 13px; }
+.jp-recall-pill-k { color: #94a3b8; font-size: 11px; }
+.jp-recall-pill-r { margin-left: auto; font-size: 10.5px; color: #fbbf24; }
+.jp-recall-pill-m { color: #e2e8f0; margin: 0 0 6px; }
+.jp-recall-pill-acts { display: flex; gap: 6px; }
+.jp-recall-pill-acts button {
+  all: unset; cursor: pointer; padding: 2px 9px; border-radius: 999px; font-size: 11px;
+  background: rgba(255, 255, 255, 0.1); color: #e2e8f0; border: 1px solid rgba(255, 255, 255, 0.18);
+}
+.jp-recall-pill-acts button:hover { background: #4f46e5; border-color: #6366f1; color: #fff; }
 /* v1.8.0 新闻 AI 三段精讲卡片与体言止め徽标 */
 .jp-news-ai-box {
   margin: 6px 0 8px; padding: 8px 10px; border-radius: 8px;
@@ -1190,6 +1271,13 @@
   .jp-kchar:hover { color: #9a9aff; border-bottom-color: #9a9aff; }
   .jp-speak-btn { color: #9a9aae; }
   .jp-speak-btn:hover { color: #e8e8f2; background: #2b2b3a; }
+  .jp-speak-slow-btn { color: #a8a8c0; background: #2b2b3a; border-color: #3c3c4e; }
+  .jp-speak-slow-btn:hover { color: #a5b4fc; background: #2a2d52; border-color: #4f46e5; }
+  .jp-fab-handle { background: rgba(28, 28, 38, 0.92); border-color: #343444; color: #a5b4fc; }
+  .jp-fab-handle:hover { background: #2a2d52; }
+  .jp-menu .jp-menu-btn { color: #e8e8f2; }
+  .jp-menu .jp-menu-btn:hover { background: #2b2b3a; color: #9fa5ff; }
+  .jp-menu-sep { background: #343444; }
   .jp-badge { background: #2a2d52; color: #9fa5ff; }
   .jp-badge.jp-frq { background: #3d3520; color: #d6b45e; }
   .jp-badge.jp-lemma { background: #1f3627; color: #77c78a; }
@@ -1402,19 +1490,24 @@
   const VT_HIT_TOL_MAIN = 18; // 竖排主轴（Y，阅读方向）命中容差
   const VT_HIT_TOL_LINE = 6;  // 竖排换行轴（X，列间）命中容差
 
-  // 竖排书写模式判定：目标节点（文本节点自动取父元素）及其祖先容器的
-  // computed writing-mode 命中 vertical-rl / vertical-lr / sideways-rl / sideways-lr 即竖排
+  // 竖排书写模式判定（带 WeakMap 缓存以消除重复 getComputedStyle 祖先遍历；仅对 isConnected 真实节点缓存）
+  const vtModeCache = new WeakMap();
   function isVerticalWritingMode(el) {
     try {
       let node = el || null;
+      const cacheKey = (node && node.nodeType === 1 && node.isConnected === true) ? node : null;
+      if (cacheKey && vtModeCache.has(cacheKey)) return vtModeCache.get(cacheKey);
+      let res = false;
       while (node) {
         if (node.nodeType === 1) {
           const cs = typeof getComputedStyle === 'function' ? getComputedStyle(node) : null;
           const wm = String((cs && cs.writingMode) || '').toLowerCase();
-          if (VT_WM_RE.test(wm)) return true;
+          if (VT_WM_RE.test(wm)) { res = true; break; }
         }
         node = node.parentElement || node.parentNode || null;
       }
+      if (cacheKey) vtModeCache.set(cacheKey, res);
+      return res;
     } catch (_) {}
     return false;
   }
@@ -2000,6 +2093,11 @@
       const lk = liveKit();
       if (lk && typeof lk.notifyBubbleState === 'function') lk.notifyBubbleState(true);
     } catch (_) {}
+    try {
+      const vk = videoKit();
+      if (vk && typeof vk.notifyVodBubbleState === 'function') vk.notifyVodBubbleState(true);
+      else if (vk && typeof vk.notifyBubbleState === 'function') vk.notifyBubbleState(true);
+    } catch (_) {}
     if (scrollHideTimer) {
       clearTimeout(scrollHideTimer);
       scrollHideTimer = null;
@@ -2012,10 +2110,16 @@
       ttsStop();
       ttsState = 'idle';
     }
+    try { clearHoverHighlight(); } catch (_) {}
     restoreRival();
     try {
       const lk = liveKit();
       if (lk && typeof lk.notifyBubbleState === 'function') lk.notifyBubbleState(false);
+    } catch (_) {}
+    try {
+      const vk = videoKit();
+      if (vk && typeof vk.notifyVodBubbleState === 'function') vk.notifyVodBubbleState(false);
+      else if (vk && typeof vk.notifyBubbleState === 'function') vk.notifyBubbleState(false);
     } catch (_) {}
     if (!bubble) return;
     bubble.classList.remove('jp-show');
@@ -2153,9 +2257,9 @@
     return `<div class="jp-examples">${rows}</div>`;
   }
 
-  // —— 音调可视化（1.3.2）：标签解析出核位置，按莫拉画高低 ——
-  // 莫拉切分：小假名与长音符并入前一莫拉（ゃゅょっー 等）
-  const MORA_TAIL = /[\u3041\u3043\u3045\u3047\u3049\u3083\u3085\u3087\u308E\u3063\u30A1\u30A3\u30A5\u30A7\u30A9\u30E3\u30E5\u30E7\u30EE\u30C3\u30F5\u30F6\u30FC]/;
+  // —— 音调可视化（1.3.2 / v1.9.0 修正）：东京标准音调规则，っ/ッ/ー 均为独立莫拉 ——
+  // 莫拉切分：仅拗音小假名（ぁぃぅぇぉゃゅょゎァィゥェォャュョヮヵヶ）并入前一莫拉；促音っ/ッ与长音ー独立占一拍
+  const MORA_TAIL = /[\u3041\u3043\u3045\u3047\u3049\u3083\u3085\u3087\u308E\u30A1\u30A3\u30A5\u30A7\u30A9\u30E3\u30E5\u30E7\u30EE\u30F5\u30F6]/;
   // 惯用语类型标签（1.4.1）：ty 数字（1慣用句/2ことわざ/3四字熟語）→ chip 前缀
   const IDIOM_TYPE = { 1: '惯', 2: '谚', 3: '四' };
   function morae(kana) {
@@ -2181,7 +2285,8 @@
     if (!ms.length || k > ms.length) return '';
     let html = `<span class="jp-pv" title="音调 ${escapeHtml(String(label))}">`;
     for (let i = 0; i < ms.length; i++) {
-      const high = k === 0 ? i > 0 : i < k; // 平板=低起高续；核 n=第 n 莫拉后降
+      // 东京标准高低规则：平板(0)=首拍低后续全高；頭高(1)=仅首拍高；中高/尾高(k>=2)=首拍低、第2~k拍高、k拍后降
+      const high = k === 0 ? i > 0 : (k === 1 ? i === 0 : (i > 0 && i < k));
       html += `<span class="jp-pv-${high ? 'h' : 'l'}">${escapeHtml(ms[i])}</span>`;
       if (k >= 1 && i === k - 1) html += '<span class="jp-pv-drop">↘</span>';
     }
@@ -2302,15 +2407,20 @@
       ? (r.kana ? `<p class="jp-reading">假名 ${escapeHtml(r.kana)}${pitchSpan}${etymonSpan}</p>` : '')
       : `<p class="jp-reading">假名 ${escapeHtml(r.kana || '—')}${pitchSpan}${etymonSpan}</p>`;
 
-    // 深查外链（单词模式）：词典义项看不够时一键跳外部词典
-    const deepMenu = !isLong
-      ? `<span class="jp-deep-wrap"><button class="jp-btn" data-act="deepmenu">深查 ▾</button>` +
-        `<span class="jp-menu" id="jp-deep-menu" style="display:none;">` +
-        `<a href="https://jisho.org/search/${encodeURIComponent(head)}" target="_blank" rel="noreferrer">Jisho（英释）</a>` +
-        `<a href="https://dictionary.goo.ne.jp/search/${encodeURIComponent(head)}/jn/" target="_blank" rel="noreferrer">Goo辞書</a>` +
-        `<a href="https://www.weblio.jp/content/${encodeURIComponent(head)}" target="_blank" rel="noreferrer">Weblio</a>` +
-        `</span></span>`
-      : '';
+    // 渐进式「⋯ 更多」菜单：收拢 Anki 制卡、外部词典（及未开 LLM 时的精讲入口），主操作行保持极简清爽
+    const showNewsAiInline = !!(settings.enableLLM && (isLong || showSentenceBox));
+    const showMiningInline = bubbleAudioAvailable();
+    const moreMenu = `<span class="jp-deep-wrap"><button class="jp-btn" data-act="deepmenu" title="更多操作与外部词典">⋯</button>` +
+      `<span class="jp-menu" id="jp-deep-menu" style="display:none;">` +
+      (!showMiningInline ? `<button type="button" class="jp-menu-btn jp-mining-btn" id="jp-mining-card" title="一键推入 Anki（Alt+M）">🃏 推入 Anki (Alt+M)</button>` : '') +
+      ((!showNewsAiInline && (isLong || showSentenceBox)) ? `<button type="button" class="jp-menu-btn jp-news-ai-btn" id="jp-news-ai" title="需在设置页开启本机/自建 LLM">📰 新闻精讲（需本机 LLM）</button>` : '') +
+      (!isLong
+        ? `<div class="jp-menu-sep"></div>` +
+          `<a href="https://jisho.org/search/${encodeURIComponent(head)}" target="_blank" rel="noreferrer">Jisho（英释）</a>` +
+          `<a href="https://dictionary.goo.ne.jp/search/${encodeURIComponent(head)}/jn/" target="_blank" rel="noreferrer">Goo辞書</a>` +
+          `<a href="https://www.weblio.jp/content/${encodeURIComponent(head)}" target="_blank" rel="noreferrer">Weblio</a>`
+        : '') +
+      `</span></span>`;
 
     // 1.5.0 P2-7：.jp-senses 是滚动容器（max-height:220px），innerHTML 整体重建会丢
     // 滚动位置——重建前记录 scrollTop，重建后恢复，展开/筛选义项时不再跳回顶部
@@ -2320,11 +2430,12 @@
       if (oldSenses) sensesTop = oldSenses.scrollTop || 0;
     } catch (_) {}
     bubble.innerHTML = `
-      <div class="jp-head-row" style="display:flex;align-items:flex-start;gap:14px;margin:0 0 2px;">
+      <div class="jp-head-row" style="display:flex;align-items:flex-start;gap:8px;margin:0 0 2px;">
         <p class="jp-head${isLong ? ' jp-long' : ''}" style="${isLong ? 'flex:1 1 auto;min-width:0;' : ''}margin:0;">${isLong ? escapeHtml(preview) : renderHead(preview)}</p>
-        <button class="jp-speak-btn" id="jp-speak" title="朗读" aria-label="朗读" style="display:inline-flex;align-items:center;justify-content:center;flex:none;padding:4px 5px;margin-top:2px;border-radius:8px;cursor:pointer;">
+        <button class="jp-speak-btn" id="jp-speak" title="朗读 (R)" aria-label="朗读" style="display:inline-flex;align-items:center;justify-content:center;flex:none;padding:4px 5px;margin-top:2px;border-radius:8px;cursor:pointer;">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.5 8.5a5 5 0 0 1 0 7"></path><path d="M18.5 5.5a9 9 0 0 1 0 13"></path></svg>
         </button>
+        <button class="jp-speak-slow-btn" id="jp-speak-slow" title="0.75x 慢速朗读 (Shift+R)" aria-label="慢速朗读">🐢 0.75×</button>
       </div>
       <div class="jp-bubble-fsrs-slot" id="jp-fsrs-slot"></div>
       ${kanaLine}
@@ -2332,7 +2443,6 @@
       ${badgeHtml}
       <p class="jp-meaning" id="jp-meaning">${r.meaning ? escapeHtml(r.meaning) : '<span class="jp-loading">翻译中</span>'}</p>
       ${(current && current.ctxSense && !isLong) ? `<p class="jp-ctx-sense"><b>本句</b>${escapeHtml(current.ctxSense)}</p>` : ''}
-      ${(current && current.ctxHint) ? '<p class="jp-ctx-hint">💡 设置页开启 LLM 可获取本句义</p>' : ''}
       ${senseHtml}
       ${xrefRow}
       ${!isLong ? renderExamples(showExamples ? exGeneralShow : null, head) + extNoExHtml +
@@ -2366,16 +2476,16 @@
       <div id="jp-picker"></div>
       <div class="jp-news-ai-box" id="jp-news-ai-box" style="display:none;"></div>
       <div class="jp-actions">
-        <button class="jp-btn jp-star ${payload.alreadySaved ? 'jp-saved' : 'jp-primary'}" id="jp-save">★ ${payload.alreadySaved ? '已藏' : '收藏'}</button>
-        ${!isLong ? `<button class="jp-btn jp-known-btn${current && current.markedKnown ? ' jp-known-done' : ''}" id="jp-mark-known" title="标记为我认识的熟词，立即隐藏页面上该词的假名注音">${current && current.markedKnown ? '✓ 已标熟词' : '✓ 我认识'}</button>` : ''}
-        ${bubbleAudioAvailable() ? '<button class="jp-btn jp-bubble-audio-save-btn" id="jp-audio-save" title="截取当前字幕句原声一并入库（Alt+V）">🎙️ 原声收藏</button>' : ''}
-        <button class="jp-btn jp-mining-btn" id="jp-mining-card" title="一键抓视频WebP截图+原声切片+高亮例句直推 Anki（Alt+M）">🃏 沉浸制卡</button>
-        ${(isLong || showSentenceBox) ? '<button class="jp-btn jp-news-ai-btn" id="jp-news-ai" title="对本句执行新闻三段精讲（省略还原/政经略语/敬语授受）">📰 新闻精讲</button>' : ''}
-        <button class="jp-btn" id="jp-copy" title="复制译文（Shift+点击复制 Markdown：词/假名/释义/例句/来源）">复制译文</button>
+        <button class="jp-btn jp-star ${payload.alreadySaved ? 'jp-saved' : 'jp-primary'}" id="jp-save" title="收藏生词 (S / Alt+J)">★ ${payload.alreadySaved ? '已藏' : '收藏'}</button>
+        ${!isLong ? `<button class="jp-btn jp-known-btn${current && current.markedKnown ? ' jp-known-done' : ''}" id="jp-mark-known" title="标记熟词并隐藏本页假名 (K)">${current && current.markedKnown ? '✓ 熟词' : '✓ 熟词'}</button>` : ''}
+        ${showMiningInline ? '<button class="jp-btn jp-bubble-audio-save-btn" id="jp-audio-save" title="截取当前字幕句原声一并入库（Alt+V）">🎙️ 原声收藏</button>' : ''}
+        ${showMiningInline ? '<button class="jp-btn jp-mining-btn" id="jp-mining-card" title="一键抓视频WebP截图+原声切片+高亮例句直推 Anki（Alt+M）">🃏 制卡</button>' : ''}
+        ${showNewsAiInline ? '<button class="jp-btn jp-news-ai-btn" id="jp-news-ai" title="对本句执行新闻三段精讲">📰 精讲</button>' : ''}
         ${showSentenceBox && !isLong ? '<button class="jp-btn" id="jp-sent">译整句</button>' : ''}
-        ${deepMenu}
+        <button class="jp-btn" id="jp-copy" title="复制译文（Shift+点击复制 Markdown）">复制</button>
         ${isFail ? '<button class="jp-btn" id="jp-retry">重试</button>' : ''}
-        ${settings.hotkeysHint ? '<span class="jp-hint">Alt+J 收藏 · Alt+M 制卡 · Esc 关闭</span>' : ''}
+        ${moreMenu}
+        ${settings.hotkeysHint ? '<span class="jp-hint">R 朗读 · S 收藏 · K 熟词 · Esc 关</span>' : ''}
       </div>
       <p class="jp-status" id="jp-status"></p>
     `;
@@ -3613,12 +3723,19 @@
             entry: {
               word: word,
               kana: reading,
+              pitch: pitch,
+              jlpt: jlpt,
               meaning: meaning,
               sentence: rawSent,
               title: current.title || document.title || '',
               url: current.url || location.href,
+              sourceUrl: current.url || location.href,
+              sourceTitle: current.title || document.title || '',
+              sourceType: vpPlatform(),
+              videoTime: ytVideoTimestamp(),
               type: 'word',
             },
+            audioWavBase64: audioDataUrl,
             audio: {
               dataUrl: audioDataUrl,
               mimeType: audioDataUrl.indexOf('data:audio/wav') === 0 ? 'audio/wav' : 'audio/webm;codecs=opus',
@@ -3749,7 +3866,9 @@
       // v1.6.5「🎙️ 原声收藏」：第一现场一键截取当前字幕句伴音入库（Alt+V 同链路）
       bubbleCaptureAudioSave();
     } else if (id === 'jp-speak') {
-      speakText(current.head);
+      speakText(current.head, { kana: (current.result && current.result.kana) || '' });
+    } else if (id === 'jp-speak-slow') {
+      speakText(current.head, { slow: true, kana: (current.result && current.result.kana) || '' });
     }
   }
 
@@ -3805,14 +3924,22 @@
   let ttsGen = 0;        // 朗读代次：每次停止/重开 +1，被取消的旧 utterance 事件不许改动状态
   let lastSpoken = null;
   let lastSpeakClick = 0;
+  let swTtsPlaying = false;
+  let swTtsEndTimer = 0;
 
-  // 清空朗读队列，并解除 Chrome 的 paused 残留——暂停后直接 cancel() 的话 paused 标志
-  // 可能仍为 true，后续入队的语音会全部被扣在暂停队列里静音
+  // 清空朗读队列（同时通知 SW 停止免费神经语音播放，并解除 Chrome 的 paused 残留）
   function ttsStop() {
     ttsGen++;
+    if (swTtsEndTimer) { clearTimeout(swTtsEndTimer); swTtsEndTimer = 0; }
+    if (swTtsPlaying) {
+      swTtsPlaying = false;
+      try { if (ctxAlive()) chrome.runtime.sendMessage({ type: 'STOP_TTS' }).catch(function () {}); } catch (_) {}
+    }
     try {
-      if (speechSynthesis.paused) speechSynthesis.resume();
-      speechSynthesis.cancel();
+      if (typeof speechSynthesis !== 'undefined') {
+        if (speechSynthesis.paused) speechSynthesis.resume();
+        speechSynthesis.cancel();
+      }
     } catch (_) {}
   }
 
@@ -3834,7 +3961,19 @@
     return chunks.length ? chunks : [text];
   }
 
-  function speakNow(text) {
+  function effectiveTtsRate(opts) {
+    const base = Math.max(0.5, Math.min(2.0, Number(settings && settings.ttsRate) || 1.0));
+    if (opts && typeof opts.rate === 'number' && isFinite(opts.rate)) {
+      return Math.max(0.5, Math.min(2.0, opts.rate));
+    }
+    if (opts && opts.slow) {
+      const slowMul = Math.max(0.5, Math.min(0.95, Number(settings && settings.ttsSlowRate) || 0.75));
+      return Math.max(0.5, Math.round(base * slowMul * 100) / 100);
+    }
+    return base;
+  }
+
+  function speakNow(text, opts) {
     if (!ttsVoice) ttsVoice = pickTtsVoice();
     let voice = ttsVoice;
     const pref = settings && settings.ttsVoiceName;
@@ -3843,13 +3982,14 @@
       if (hit) voice = hit; // 用户在设置页指定的嗓音优先
     }
     const gen = ttsGen;
+    const rate = effectiveTtsRate(opts);
     const chunks = splitSpeechChunks(text);
     let remaining = chunks.length;
     for (const chunk of chunks) {
       const u = new SpeechSynthesisUtterance(chunk);
       if (voice) u.voice = voice;
       u.lang = (voice && voice.lang) || 'ja-JP';
-      u.rate = 0.95 * ((settings && Number(settings.ttsRate)) || 1);
+      u.rate = rate;
       u.onend = u.onerror = function () {
         if (gen !== ttsGen || u.__done) return;
         u.__done = true;
@@ -3859,50 +3999,94 @@
     }
   }
 
-  function speakText(text) {
+  function speakText(text, opts) {
     try {
-      if (typeof speechSynthesis === 'undefined') {
-        setStatus('当前浏览器不支持发音', true);
-        return;
-      }
-      // 1.6.0：气泡朗读与段落朗读共用同一路音频——开始气泡朗读先停段落朗读，
-      // 否则 utterance 队列里两路语音会接续混播。段落朗读不动 ttsState/ttsGen（气泡
-      // 状态机零回归）， speakText 里点停它的开销只是一次状态复位
+      const o = (opts && typeof opts === 'object') ? opts : {};
       if (paraRead.reading) readParagraphStop(false);
       // 上限约 2000 字符，覆盖整段划选（防失控超长）
       const clean = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 2000);
       if (!clean) return;
+      const effRate = effectiveTtsRate(o);
+      const isSlow = !!o.slow;
+      const speakKey = clean + '@' + effRate;
       const isDouble = Date.now() - lastSpeakClick < 300;
       lastSpeakClick = Date.now();
-      // 双击：停止并从头重读
-      if (isDouble) {
+
+      const startPlayback = function (target) {
         ttsStop();
-        const target = lastSpoken || clean;
         lastSpoken = target;
         ttsState = 'playing';
-        speakNow(target);
+        const gen = ttsGen;
+        const canUseSwTts = ctxAlive() && (settings.ttsEngine || 'auto') !== 'webspeech' &&
+          chrome && chrome.runtime && typeof chrome.runtime.sendMessage === 'function';
+        if (canUseSwTts) {
+          swTtsPlaying = true;
+          chrome.runtime.sendMessage({
+            type: 'SPEAK_TTS',
+            text: target,
+            kana: o.kana || '',
+            rate: effRate,
+            slow: isSlow,
+            engine: settings.ttsEngine || 'auto',
+            voiceName: settings.ttsVoiceName || '',
+          }).then(function (res) {
+            if (gen !== ttsGen) return;
+            if (res && res.ok && res.engine) {
+              // 估算结束时机自动复位 idle（同时允许随时 STOP_TTS 打断）
+              const estMs = Math.max(1200, Math.min(25000, Math.round((target.length * 190) / Math.max(0.5, effRate)) + 600));
+              if (swTtsEndTimer) clearTimeout(swTtsEndTimer);
+              swTtsEndTimer = setTimeout(function () {
+                if (gen === ttsGen) { swTtsPlaying = false; ttsState = 'idle'; }
+              }, estMs);
+              return;
+            }
+            swTtsPlaying = false;
+            if (typeof speechSynthesis !== 'undefined') speakNow(target, o);
+            else ttsState = 'idle';
+          }).catch(function () {
+            if (gen !== ttsGen) return;
+            swTtsPlaying = false;
+            if (typeof speechSynthesis !== 'undefined') speakNow(target, o);
+            else ttsState = 'idle';
+          });
+          return;
+        }
+        if (typeof speechSynthesis === 'undefined') {
+          ttsState = 'idle';
+          setStatus('当前浏览器不支持发音', true);
+          return;
+        }
+        speakNow(target, o);
+      };
+
+      // 慢速按钮或双击：立即从头重读
+      if (isSlow || isDouble) {
+        startPlayback(clean);
         return;
       }
       // 划选了新内容：停掉旧的直接读新的
-      if (clean !== lastSpoken && ttsState !== 'idle') {
-        ttsStop();
-        lastSpoken = clean;
-        ttsState = 'playing';
-        speakNow(clean);
+      if (speakKey !== lastSpoken && ttsState !== 'idle') {
+        startPlayback(clean);
+        lastSpoken = speakKey;
         return;
       }
-      // 朗读中 → 暂停（用自维护状态判断，不依赖 Chrome 的标志位）
-      if (ttsState === 'playing') {
+      // 正在走 SW 神经语音时再点一次：停止播放
+      if (swTtsPlaying && ttsState === 'playing') {
+        ttsStop();
+        ttsState = 'idle';
+        return;
+      }
+      // 朗读中 → 暂停（Web Speech 模式）
+      if (ttsState === 'playing' && typeof speechSynthesis !== 'undefined') {
         try { speechSynthesis.pause(); } catch (_) {}
         ttsState = 'paused';
         return;
       }
-      // 暂停中 → 续读；若浏览器悄悄丢掉了队列（Chrome 偶发），降级为重新开始
-      if (ttsState === 'paused') {
+      // 暂停中 → 续读
+      if (ttsState === 'paused' && typeof speechSynthesis !== 'undefined') {
         if (!speechSynthesis.speaking && !speechSynthesis.pending && !speechSynthesis.paused) {
-          lastSpoken = clean;
-          ttsState = 'playing';
-          speakNow(clean);
+          startPlayback(clean);
+          lastSpoken = speakKey;
           return;
         }
         try { speechSynthesis.resume(); } catch (_) {}
@@ -3910,9 +4094,8 @@
         return;
       }
       // 空闲 → 开始新朗读
-      lastSpoken = clean;
-      ttsState = 'playing';
-      speakNow(clean);
+      startPlayback(clean);
+      lastSpoken = speakKey;
     } catch (_) {
       // 发音失败静默，不打扰页面
     }
@@ -4206,9 +4389,9 @@
     }
   }
 
-  async function lookupAndShow(head, sentence, rect, mode) {
+  async function lookupAndShow(head, sentence, rect, mode, opts) {
     try {
-      await lookupAndShowInner(head, sentence, rect, mode);
+      await lookupAndShowInner(head, sentence, rect, mode, opts);
     } catch (e) {
       try {
         const msg = isInvalidContext(e) ? '扩展已更新，请刷新本页（Cmd+R）后再翻译' : '查询失败，请重试';
@@ -4229,10 +4412,54 @@
     }
   }
 
-  async function lookupAndShowInner(head, sentence, rect, mode) {
+  function shouldAutoSpeakWord(word, opts) {
+    const o = (opts && typeof opts === 'object') ? opts : {};
+    if (settings.autoSpeakOnSelect === false) return false;
+    const w = String(word || '').trim();
+    if (!w || !looksJapanese(w)) return false;
+    const isSentMode = o.mode === 'selection' || o.isSentenceMode === true;
+    if (isSentMode) return false;
+    if (w.length > 24) return false;
+    // 多句或带句末标点的整句不自动朗读
+    if (/[。！？!?]/.test(w.slice(0, -1))) return false;
+    return true;
+  }
+
+  function scheduleAutoSpeakForLookup(seq, word, kana, mode, trigger) {
+    if (autoSpeakHoverTimer) {
+      clearTimeout(autoSpeakHoverTimer);
+      autoSpeakHoverTimer = 0;
+    }
+    if (seq === lastAutoSpokenSeq) return false;
+    if (!shouldAutoSpeakWord(word, { mode: mode })) return false;
+    const isHover = trigger === 'hover';
+    const fire = function () {
+      if (seq !== lookupSeq || seq === lastAutoSpokenSeq) return;
+      if (!current || current.head !== word) return;
+      if (!bubble || !bubble.classList.contains('jp-show')) return;
+      lastAutoSpokenSeq = seq;
+      speakText(word, { kana: kana || '' });
+    };
+    if (isHover) {
+      autoSpeakHoverTimer = setTimeout(function () {
+        autoSpeakHoverTimer = 0;
+        fire();
+      }, 160);
+    } else {
+      fire();
+    }
+    return true;
+  }
+
+  async function lookupAndShowInner(head, sentence, rect, mode, opts) {
     if (!head || siteDisabled()) return;
     ensureUi();
     const seq = ++lookupSeq;
+    const trigger = (opts && opts.trigger) || 'select';
+    if (autoSpeakHoverTimer) {
+      clearTimeout(autoSpeakHoverTimer);
+      autoSpeakHoverTimer = 0;
+    }
 
     const meta = {
       title: (document.querySelector('h1') && document.querySelector('h1').innerText.trim()) || document.title || '',
@@ -4338,6 +4565,8 @@
       alreadySaved,
       mode: mode || 'word',
     });
+    // v2.0.0：选中/点查/悬停单词后自动发音（长句跳过；Shift+Hover 160ms 防抖；按 lookupSeq 去重）
+    scheduleAutoSpeakForLookup(seq, head, (result && result.kana) || '', mode || 'word', trigger);
     // 「本句义」：多义词 + 有句子上下文 + 已开 LLM 时异步触发（不阻塞首答，1.3.0）
     if ((mode || 'word') === 'word' && current.sentence && current.sentence !== head) {
       fetchContextSense(seq, head, current.sentence);
@@ -4382,33 +4611,24 @@
     });
   }
 
-  // 气泡重定位（1.3.0）：动态内容（句译/逐词对照/义项选择）把气泡撑高后按原锚点重放，
-  // 朝单词方向长、不朝屏幕外长；与 .jp-bubble 的 max-height 内部滚动双保险
+  // 气泡重定位（1.3.0 / v1.9.0 rAF 节流）：流式输出期间每帧至多测量重排一次，消除布局抖动
+  let repositionRaf = 0;
   function repositionBubble() {
-    if (current && current.rect) positionBubble(current.rect);
+    if (!current || !current.rect) return;
+    if (typeof requestAnimationFrame === 'function') {
+      if (repositionRaf) return;
+      repositionRaf = requestAnimationFrame(function () {
+        repositionRaf = 0;
+        if (current && current.rect) positionBubble(current.rect);
+      });
+    } else {
+      positionBubble(current.rect);
+    }
   }
 
-  // 1.5.3 本句义弱提示：未开 LLM 时查询仍不留痕迹，但多义词+带句子查询的前 3 次在义项区
-  // 顶部给一行弱灰提示（引导去设置页开 LLM），之后永久静默避免骚扰。计数存 chrome.storage.local
-  // ——扩展级全局记忆；不用宿主页 localStorage（内容脚本不宜写页面存储，且按站点隔离会跨站重复打扰）。
-  const CTX_HINT_KEY = 'jpCtxHintCount';
-  let ctxHintCount = -1; // -1 = 尚未从 storage 读取；读取失败按已展示满处理（绝不骚扰）
-  async function showCtxHintOnce(seq) {
-    if (ctxHintCount < 0) {
-      try {
-        const d = await chrome.storage.local.get(CTX_HINT_KEY);
-        ctxHintCount = Number(d && d[CTX_HINT_KEY]) || 0;
-      } catch (_) { ctxHintCount = 3; }
-    }
-    if (ctxHintCount >= 3) return;
-    if (seq !== lookupSeq || !current || current.ctxHint) return; // 气泡已切走/本词已提示过则跳过
-    current.ctxHint = true; // 记入本次查询态：重渲染（展开义项/词性筛选）由模板保持该行
-    const anchor = (shadow && (shadow.querySelector('.jp-pos-chips') || shadow.querySelector('.jp-senses'))) || null;
-    if (!anchor) return; // 义项区未渲染（全部义项被过滤等）时不补插
-    anchor.insertAdjacentHTML('beforebegin', '<p class="jp-ctx-hint">💡 设置页开启 LLM 可获取本句义</p>');
-    repositionBubble();
-    ctxHintCount += 1;
-    try { await chrome.storage.local.set({ [CTX_HINT_KEY]: ctxHintCount }); } catch (_) {}
+  // v1.9.0：100% 免费零配置体验——未开 LLM 时不再向用户弹出 LLM 推销提示
+  async function showCtxHintOnce() {
+    return;
   }
 
   /** 「本句义」LLM 语境消歧（1.3.0）：多义词带句子查询时异步拉取，
@@ -4510,25 +4730,67 @@
     repositionBubble(); // 选择列表撑高气泡后按原锚点重定位（1.3.0）
   }
 
+  // 从当前选区或指针锚点提取来源上下文（X 推文永久链接 + @handle / 普通网页）
+  function resolveCaptureSourceMeta(anchorNode) {
+    let url = (current && current.url) || location.href;
+    let title = (current && current.title) || document.title || '';
+    let sourceType = vpPlatform();
+    const nk = newsKit();
+    try {
+      let el = anchorNode || null;
+      if (!el) {
+        const sel = window.getSelection();
+        if (sel && sel.anchorNode) el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+      }
+      if (!el && current && current.sourceEl) el = current.sourceEl;
+      if (!el && document.elementFromPoint && vtLastPointer && (vtLastPointer.x || vtLastPointer.y)) {
+        el = document.elementFromPoint(vtLastPointer.x, vtLastPointer.y);
+      }
+      if (nk && typeof nk.isXSite === 'function' && nk.isXSite(location.href)) {
+        sourceType = 'x';
+        if (el && typeof nk.extractXTweetContext === 'function') {
+          const xctx = nk.extractXTweetContext(el, url, title);
+          if (xctx && xctx.isX) {
+            if (xctx.url) url = xctx.url;
+            if (xctx.title) title = xctx.title;
+          }
+        }
+      } else if (sourceType === 'none') {
+        sourceType = (nk && typeof nk.matchNewsSiteRule === 'function' && nk.matchNewsSiteRule(location.href, document)) ? 'news' : 'web';
+      }
+    } catch (_) {}
+    return { url: url, title: title, sourceType: sourceType };
+  }
+
   async function saveCurrent(override, btn) {
     if (!current || saving) return;
     saving = true;
     const headText = String(current.head || '');
     const isLong = current.mode === 'selection' || headText.length > 30;
+    const srcMeta = resolveCaptureSourceMeta(current.sourceEl || null);
+    const r = current.result || {};
     const payload = {
       word: isLong ? headText.slice(0, 60) + (headText.length > 60 ? '…' : '') : headText,
-      kana: (current.result && current.result.kana) || '',
-      pos: (current.result && current.result.pos) || '',
-      meaning: (override && override.meaning) || (current.result && current.result.meaning) || '',
-      senses: (current.result && current.result.senses) || [],
+      kana: r.kana || '',
+      pos: r.pos || '',
+      pitch: r.pitch || '',
+      jlpt: r.jlpt || '',
+      meaning: (override && override.meaning) || r.meaning || '',
+      senses: r.senses || [],
       sentence: isLong ? headText.slice(0, 1500) : current.sentence || '',
-      title: current.title || '',
-      url: current.url || '',
+      title: srcMeta.title || current.title || '',
+      url: srcMeta.url || current.url || '',
+      sourceTitle: srcMeta.title || current.title || '',
+      sourceUrl: srcMeta.url || current.url || '',
+      sourceType: srcMeta.sourceType || 'web',
       type: isLong ? 'sentence' : 'word',
     };
     // 1.5.2：watch 页收藏带视频时间戳（秒）；其余站点 entry 不加 t——字段名 t 由 SW 侧落 item.t
     const vt = ytVideoTimestamp();
-    if (vt != null) payload.t = vt;
+    if (vt != null) {
+      payload.t = vt;
+      payload.videoTime = vt;
+    }
     if (override && override.forceMeaning) payload.forceMeaning = true;
     try {
       const res = await chrome.runtime.sendMessage({ type: 'SAVE_WORD', entry: payload });
@@ -5145,13 +5407,12 @@
       }
       if (msg && (msg.type === 'TOGGLE_LIVE_CAPTION' || msg.type === 'CMD_TOGGLE_LIVE_CAPTION')) {
         const lk = liveKit();
-        if (lk && (vpIsLivestream() || vpPlatform() === 'twitch')) {
+        if (lk && vpIsLivestream()) {
           if (lk.isActive()) {
             lk.stop();
             showHint('已关闭直播可交互字幕');
           } else {
             lk.start({
-              bilingualOn: false,
               isBubbleOpen: function () { return !!(bubble && bubble.classList.contains('jp-show')); },
               onWordLookup: handleLiveWordLookup,
             });
@@ -5163,24 +5424,282 @@
         if (typeof sendResponse === 'function') sendResponse({ ok: true, active: false });
         return false;
       }
+      if (msg && msg.type === 'PAGE_QUICK_STATE') {
+        try {
+          if (typeof sendResponse === 'function') {
+            sendResponse({
+              ok: true,
+              hoverModifier: settings.hoverModifier || 'shift',
+              autoSpeakOnSelect: settings.autoSpeakOnSelect !== false,
+              furiganaOn: !!furi.on,
+              bilingualOn: !!bilingual.on,
+              recallGlowOn: !!vocabRecall.on,
+              isVideo: vpIsVideoPage(),
+              isLive: vpIsLivestream(),
+              isX: !!(newsKit() && newsKit().isXSite && newsKit().isXSite(location.href)),
+            });
+          }
+        } catch (_) {}
+        return false;
+      }
+      if (msg && msg.type === 'PAGE_QUICK_TOGGLE') {
+        (async function () {
+          const target = String(msg.feature || '');
+          let state = false;
+          if (target === 'furigana') {
+            furiToggle();
+            state = !!furi.on;
+          } else if (target === 'bilingual') {
+            await bilingualToggle();
+            state = !!bilingual.on;
+          } else if (target === 'hover') {
+            settings.hoverModifier = (settings.hoverModifier || 'shift') === 'none' ? 'shift' : 'none';
+            state = settings.hoverModifier !== 'none';
+            showHint(state ? '已开启 Shift+悬停极速查词' : '已暂停悬停查词');
+          } else if (target === 'autoSpeak') {
+            settings.autoSpeakOnSelect = settings.autoSpeakOnSelect === false;
+            state = settings.autoSpeakOnSelect !== false;
+            showHint(state ? '已开启选中单词自动发音' : '已静音选中自动发音');
+          } else if (target === 'recall') {
+            if (vocabRecall.on) vocabRecallStop();
+            else vocabRecallStart().catch(function () {});
+            state = !!vocabRecall.on;
+          }
+          if (typeof sendResponse === 'function') {
+            sendResponse({ ok: true, feature: target, state: state });
+          }
+        })().catch(function () {
+          try { if (typeof sendResponse === 'function') sendResponse({ ok: false }); } catch (_) {}
+        });
+        return true;
+      }
     });
   }
 
+  // —— v1.9.0 零点击修饰键悬停查词（Shift / Alt + Hover，CSS Custom Highlight API 零 DOM 污染）——
+  const HOVER_HL_NAME = 'jpt-hover-word';
+  const HOVER_HL_STYLE_ID = 'jpt-hover-hl-style';
+  const hoverState = {
+    raf: 0,
+    lastX: 0,
+    lastY: 0,
+    lastKey: '',
+    styleEl: null,
+  };
+
+  function ensureHoverHighlightStyle() {
+    if (hoverState.styleEl && hoverState.styleEl.isConnected) return;
+    try {
+      const existing = document.getElementById && document.getElementById(HOVER_HL_STYLE_ID);
+      if (existing) { hoverState.styleEl = existing; return; }
+      const st = document.createElement('style');
+      st.id = HOVER_HL_STYLE_ID;
+      st.textContent = '::highlight(jpt-hover-word) { background-color: rgba(99, 102, 241, 0.24); color: inherit; }';
+      (document.head || document.documentElement).appendChild(st);
+      hoverState.styleEl = st;
+    } catch (_) {}
+  }
+
+  function clearHoverHighlight() {
+    hoverState.lastKey = '';
+    try {
+      if (typeof CSS !== 'undefined' && CSS.highlights && typeof CSS.highlights.delete === 'function') {
+        CSS.highlights.delete(HOVER_HL_NAME);
+      }
+    } catch (_) {}
+  }
+
+  function setHoverHighlightRange(node, start, end) {
+    try {
+      if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight !== 'function') return false;
+      ensureHoverHighlightStyle();
+      const r = document.createRange();
+      r.setStart(node, start);
+      r.setEnd(node, end);
+      CSS.highlights.set(HOVER_HL_NAME, new Highlight(r));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // 从 (x, y) 精确切分光标下的单个日文词（零 DOM 突变，优先片假名整词 / Intl.Segmenter / JP_WORD_RE）
+  function extractHoverWordAt(x, y) {
+    try {
+      const range = rangeFromPoint(x, y);
+      if (!range || !range.startContainer || range.startContainer.nodeType !== Node.TEXT_NODE) return null;
+      const node = range.startContainer;
+      const parentEl = node.parentElement;
+      if (!parentEl || inEditable(parentEl)) return null;
+      if (parentEl.closest && parentEl.closest('rt, rp, [data-jpt-bilingual="1"], [data-jpt-x-btn="1"], [data-jpt="1"]')) return null;
+      const text = node.nodeValue || '';
+      if (!text) return null;
+      let off = Math.min(Math.max(0, range.startOffset), text.length - 1);
+      if (!JP_WORD_RE.test(text.charAt(off)) && off > 0 && JP_WORD_RE.test(text.charAt(off - 1))) {
+        off = off - 1;
+      }
+      if (!JP_WORD_RE.test(text.charAt(off))) return null;
+
+      // 先取包含光标的连续日文串
+      let runS = off;
+      let runE = off + 1;
+      while (runS > 0 && JP_WORD_RE.test(text.charAt(runS - 1))) runS--;
+      while (runE < text.length && JP_WORD_RE.test(text.charAt(runE))) runE++;
+      const run = text.slice(runS, runE);
+      const localOff = off - runS;
+      let wStart = runS;
+      let wEnd = runE;
+      let word = run;
+
+      // ① 连续片假名整词
+      if (KATA_RUN_RE.test(run.charAt(localOff))) {
+        let ks = localOff;
+        let ke = localOff + 1;
+        while (ks > 0 && KATA_RUN_RE.test(run.charAt(ks - 1))) ks--;
+        while (ke < run.length && KATA_RUN_RE.test(run.charAt(ke))) ke++;
+        if (ke - ks <= 20) {
+          wStart = runS + ks;
+          wEnd = runS + ke;
+          word = run.slice(ks, ke);
+        }
+      } else {
+        // ② Chrome Intl.Segmenter('ja') 词边界
+        try {
+          if (!jpSegmenter) jpSegmenter = new Intl.Segmenter('ja', { granularity: 'word' });
+          for (const seg of jpSegmenter.segment(run)) {
+            if (seg.index <= localOff && localOff < seg.index + seg.segment.length) {
+              if (seg.isWordLike && looksJapanese(seg.segment)) {
+                wStart = runS + seg.index;
+                wEnd = wStart + seg.segment.length;
+                word = seg.segment;
+              }
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+
+      word = trimWordLike(word);
+      if (!word || !looksJapanese(word)) return null;
+      const wr = document.createRange();
+      wr.setStart(node, wStart);
+      wr.setEnd(node, wEnd);
+      const rr = wr.getBoundingClientRect();
+      if (!rr || (!rr.width && !rr.height)) return null;
+      const isV = isVerticalWritingMode(parentEl);
+      if (!rectNearPoint(rr, x, y, isV)) return null;
+      return { word: word, node: node, start: wStart, end: wEnd, rect: rr, parentEl: parentEl };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function hoverModifierMatches(e) {
+    const mod = String((settings && settings.hoverModifier) || 'shift').toLowerCase();
+    if (mod === 'none' || mod === 'off') return false;
+    if (mod === 'alt') return !!(e.altKey && !e.ctrlKey && !e.metaKey);
+    return !!(e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey);
+  }
+
+  function runHoverLookupAt(x, y) {
+    if (siteDisabled() || pointerDown || document.hidden) return;
+    const hit = extractHoverWordAt(x, y);
+    if (!hit) return;
+    const key = hit.word + '@' + hit.start + ':' + hit.end;
+    if (key === hoverState.lastKey && bubble && bubble.classList.contains('jp-show')) return;
+    const sentence = sentenceTextAround(hit.node, hit.start);
+    if (!gateWord(hit.word, sentence)) return;
+    hoverState.lastKey = key;
+    vtLastPointer.x = x;
+    vtLastPointer.y = y;
+    setHoverHighlightRange(hit.node, hit.start, hit.end);
+    lookupAndShow(hit.word, sentence && sentence !== hit.word ? sentence : '', hit.rect, 'word', { trigger: 'hover' }).then(function () {
+      if (current) current.sourceEl = hit.parentEl;
+    }).catch(function () {});
+  }
+
+  document.addEventListener('mousemove', function (e) {
+    if (siteDisabled() || pointerDown || document.hidden) return;
+    if (fromUi(e.target)) return; // 光标进入气泡本体：保持气泡开启不重扫
+    if (!hoverModifierMatches(e)) return;
+    if (inEditable(e.target)) return;
+    hoverState.lastX = e.clientX;
+    hoverState.lastY = e.clientY;
+    if (hoverState.raf) return;
+    const sched = typeof requestAnimationFrame === 'function'
+      ? requestAnimationFrame
+      : function (fn) { return setTimeout(fn, 16); };
+    hoverState.raf = sched(function () {
+      hoverState.raf = 0;
+      runHoverLookupAt(hoverState.lastX, hoverState.lastY);
+    });
+  }, { capture: true, passive: true });
+
   document.addEventListener('keydown', (e) => {
     if (e.isComposing) return; // 1.4.9：IME 组词中（日文输入法 Esc 取消变换）不关气泡、不触发快捷键
-    if (e.key === 'Escape' && bubble && bubble.classList.contains('jp-show')) {
+    const bubbleOpen = !!(bubble && bubble.classList.contains('jp-show'));
+    if (e.key === 'Escape' && bubbleOpen) {
       e.preventDefault(); // 1.4.9：仅气泡可见时拦截 Esc，不再吞掉页面自己的 Esc 语义
       hideBubble();
+      return;
     }
     // 1.6.0：段落朗读中 Esc 停止朗读（不 preventDefault，不吞页面自己的 Esc 语义）
     if (e.key === 'Escape' && paraRead.reading) {
       readParagraphStop(true);
     }
-    // 1.5.1 YouTube 语速快捷键：Alt+[ → 0.75x、Alt+] → 1.0x（仅 watch 页生效）。
-    // 1.6.4：门槛扩为通用视频页（YouTube watch / Bilibili / 带字幕的 HTML5）——
-    // html5 页面必须带字幕轨才劫持按键，普通带 <video> 的页面不劫持。
-    // 用 e.code 判定——macOS 按住 Alt 时 e.key 会变成「」等死键字符，物理键位才稳定；
-    // 顺带排除 Cmd/Ctrl 组合（不劫持系统/浏览器快捷键），preventDefault 挡浏览器默认行为
+
+    // v1.9.0：气泡打开时的极速单键学习流（R 朗读 / Shift+R 0.75x慢速 / S 收藏 / K 熟词 / 1-4 FSRS快速复习）
+    if (bubbleOpen && current && !inEditable(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const code = e.code || '';
+      if (code === 'KeyR' || e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        speakText(current.head, { slow: !!e.shiftKey, kana: (current.result && current.result.kana) || '' });
+        return;
+      }
+      if (!e.shiftKey && (code === 'KeyS' || e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        runAction('jp-save');
+        return;
+      }
+      if (!e.shiftKey && (code === 'KeyK' || e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        markCurrentWordKnown();
+        return;
+      }
+      if (!e.shiftKey && current.fsrsBadge && current.fsrsBadge.tracked &&
+          (code === 'Digit1' || code === 'Digit2' || code === 'Digit3' || code === 'Digit4')) {
+        e.preventDefault();
+        applyBubbleFsrsRate(Number(code.slice(5)));
+        return;
+      }
+    }
+
+    // v1.9.0：视频页 VOD 句级快捷键统一转发给 __JP_VIDEO_KIT__.handleVodShortcut（Alt+Left/Right/R/L/T）
+    if (vpIsVideoPage() && !inEditable(e.target)) {
+      const vKit = videoKit();
+      if (vKit && typeof vKit.handleVodShortcut === 'function') {
+        try {
+          const vr = vKit.handleVodShortcut(e);
+          if (vr === true || (vr && vr.handled)) return;
+        } catch (_) {}
+      }
+    }
+
+    // v1.9.0：文章 / X 页级快捷键（Alt+T 开关双语「対」，Alt+F 开关智能注音「ふ」）
+    if (!vpIsVideoPage() && !siteDisabled() && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && !inEditable(e.target)) {
+      if (e.code === 'KeyT' || e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        bilingualToggle().catch(function () {});
+        return;
+      }
+      if (e.code === 'KeyF' || e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        furiToggle();
+        return;
+      }
+    }
+
+    // 1.5.1 / 1.6.4 通用视频页语速快捷键：Alt+[ → 0.75x、Alt+] → 1.0x
     if (vpIsVideoPage() && vpHasSubtitles() && e.altKey && !e.metaKey && !e.ctrlKey &&
         (e.code === 'BracketLeft' || e.code === 'BracketRight' || e.key === '[' || e.key === ']')) {
       e.preventDefault();
@@ -5191,28 +5710,25 @@
         showHint(restore ? '语速 1.0x' : '语速 0.75x');
       }
     }
-    // 1.6.0 AB 循环（仅 watch 页）：Alt+A 设 A 点、再按清除（循环一并取消）；
-    // 1.6.4：门槛同上扩为通用视频页。
-    // Alt+B 设 B 点并开始循环（timeupdate 里 currentTime≥B 则 seek 回 A，无 A 点从片头），
-    // 循环中再按 Alt+B 取消。反馈走现有 showHint 机制（'A 点 1:23' / 'AB 循环 1:23-2:45' / '循环已取消'）。
-    // 同语速快捷键用 e.code 物理键位判定（macOS Alt 死键）；输入框内不劫持（Alt+A/B 可能是输入者用法）
+    // 手动 AB 循环（v1.9.0 消除 Alt+B 与 manifest open-panel 冲突：Alt+A 设/清 A 点，Alt+Shift+B 设/清 B 点）
     if (vpIsVideoPage() && vpHasSubtitles() && e.altKey && !e.metaKey && !e.ctrlKey && !inEditable(e.target) &&
-        (e.code === 'KeyA' || e.code === 'KeyB' || e.key === 'a' || e.key === 'A' || e.key === 'b' || e.key === 'B')) {
+        ((!e.shiftKey && (e.code === 'KeyA' || e.key === 'a' || e.key === 'A')) ||
+         (e.shiftKey && (e.code === 'KeyB' || e.key === 'b' || e.key === 'B')))) {
       e.preventDefault();
       const v = vpVideoEl();
       if (!v) return;
       if (e.code === 'KeyB' || e.key === 'b' || e.key === 'B') {
-        if (ytAb.onTime) { ytAbCancel(true); return; } // 循环中再按 Alt+B：取消循环
+        if (ytAb.onTime) { ytAbCancel(true); return; }
         let bTime = v.currentTime;
-        try { if (v.duration && bTime > v.duration) bTime = v.duration; } catch (_) {} // B 点钳到片长
-        const aTime = ytAb.a >= 0 && ytAb.a < bTime ? ytAb.a : 0; // 无 A 点或 A≥B：从片头循环
+        try { if (v.duration && bTime > v.duration) bTime = v.duration; } catch (_) {}
+        const aTime = ytAb.a >= 0 && ytAb.a < bTime ? ytAb.a : 0;
         ytAb.a = aTime;
         ytAb.b = bTime;
         ytAbAttach(v);
         showHint('AB 循环 ' + ytFmtTime(aTime * 1000) + '-' + ytFmtTime(bTime * 1000));
       } else {
         if (ytAb.a >= 0) {
-          ytAbCancel(false); // 已有 A 点：清除（含取消进行中的循环）
+          ytAbCancel(false);
           showHint('已清除 A 点');
         } else {
           ytAb.a = v.currentTime;
@@ -5220,21 +5736,17 @@
         }
       }
     }
-    // Alt+J 收藏统一走 SW commands 通道（CMD_SAVE→点 jp-save）——
-    // 1.4.9 删除 keydown 直点分支：commands 命中时按键事件仍会到达页面，双通道各点一次
-    // 造成「已收藏→已更新」连写两次（macOS 上 e.key 为「ˆ」本就不命中，实际一直靠 CMD_SAVE）
-    // v1.6.5：气泡内 Alt+V「🎙️ 原声收藏」一键直录（门槛：气泡可见 + 页面有 video/audio
-    // 或处于视频站点；Alt 死键用 e.code 物理键位判定，与倍速/AB 键同口径）
+    // v1.6.5：气泡内 Alt+V「🎙️ 原声收藏」一键直录
     if (e.altKey && !e.metaKey && !e.ctrlKey &&
         (e.code === 'KeyV' || e.key === 'v' || e.key === 'V') &&
-        bubble && bubble.classList.contains('jp-show') && current && bubbleAudioAvailable()) {
+        bubbleOpen && current && bubbleAudioAvailable()) {
       e.preventDefault();
       bubbleCaptureAudioSave();
     }
-    // v1.8.0：气泡内 Alt+M「🃏 沉浸制卡」快捷键（一键抓截图 + 原声 + 高亮句直推 Anki）
+    // v1.8.0：气泡内 Alt+M「🃏 沉浸制卡」快捷键
     if (e.altKey && !e.metaKey && !e.ctrlKey &&
         (e.code === 'KeyM' || e.key === 'm' || e.key === 'M') &&
-        bubble && bubble.classList.contains('jp-show') && current) {
+        bubbleOpen && current) {
       e.preventDefault();
       bubblePushMiningCard();
     }
@@ -5869,6 +6381,10 @@
         if (!furi.paraSet.has(el)) {
           furi.paraSet.add(el);
           furi.annotated.push(el);
+          // 防止 X 无限滚动虚拟化卸载节点内存泄漏：定期清理已脱离 DOM 的引用
+          if (furi.annotated.length > 160) {
+            furi.annotated = furi.annotated.filter(function (n) { return n && n.isConnected !== false; });
+          }
         }
       }
     });
@@ -6162,15 +6678,16 @@
       }
     }
 
-    // 挂载正文容器局部三重防死循环 MutationObserver（SPA 懒加载/展开全文自动补注音）
+    // 挂载正文容器局部三重防死循环 MutationObserver（SPA 懒加载/展开全文/X 无限滚动自动补注音）
     if (gen === furi.gen && nk && typeof nk.createSafeArticleObserver === 'function') {
       const targetRoot = coll.container || document.querySelector('article') || document.querySelector('main') || document.body;
+      const siteRule = typeof nk.matchNewsSiteRule === 'function' ? nk.matchNewsSiteRule(location.href, document) : null;
       if (targetRoot) {
         furi.articleMo = nk.createSafeArticleObserver(targetRoot, function (addedParas) {
           if (!furi.on || gen !== furi.gen || !addedParas || !addedParas.length) return;
           if (furi.scheduler && typeof furi.scheduler.observeAll === 'function') furi.scheduler.observeAll(addedParas);
           else furiAnnotateBatchElements(addedParas, gen).catch(function () {});
-        }, { debounceMs: 300 });
+        }, { debounceMs: 300, paraSelector: (siteRule && siteRule.paraSelector) || undefined });
       }
     }
   }
@@ -6234,18 +6751,76 @@
     return ytIsWatch() || plat === 'bilibili' || plat === 'twitch' || siteDisabled();
   }
 
+  // —— 可折叠边缘悬浮条（v1.9.0）：将「ふ」「文」「対」收拢为紧凑胶囊，自动避让 X 右下角抽屉 ——
+  const FAB_COLLAPSED_KEY = 'jpFabCollapsed';
+  const fabDock = { root: null, items: null, handle: null, collapsed: true };
+  function ensureFabDock() {
+    if (!shadow) return null;
+    if (fabDock.root && fabDock.root.isConnected) return fabDock.items;
+    const dock = document.createElement('div');
+    dock.className = 'jp-fab-dock' + (fabDock.collapsed ? ' jp-fab-collapsed' : '');
+    const nk = newsKit();
+    if (nk && typeof nk.isXSite === 'function' && nk.isXSite(location.href)) {
+      dock.classList.add('jp-fab-on-x');
+    }
+    const handle = document.createElement('div');
+    handle.className = 'jp-fab-handle';
+    handle.textContent = 'あ';
+    handle.title = '展开/收起日语阅读工具（ふ 注音 · 文 句型 · 対 双语）';
+    handle.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      fabDock.collapsed = !fabDock.collapsed;
+      dock.classList.toggle('jp-fab-collapsed', fabDock.collapsed);
+      try {
+        if (chrome && chrome.storage && chrome.storage.local && chrome.storage.local.set) {
+          chrome.storage.local.set({ [FAB_COLLAPSED_KEY]: fabDock.collapsed }).catch(function () {});
+        }
+      } catch (_) {}
+    });
+    const items = document.createElement('div');
+    items.className = 'jp-fab-items';
+    dock.appendChild(handle);
+    dock.appendChild(items);
+    shadow.appendChild(dock);
+    fabDock.root = dock;
+    fabDock.items = items;
+    fabDock.handle = handle;
+    try {
+      if (chrome && chrome.storage && chrome.storage.local && chrome.storage.local.get) {
+        chrome.storage.local.get(FAB_COLLAPSED_KEY).then(function (d) {
+          if (d && typeof d[FAB_COLLAPSED_KEY] === 'boolean') {
+            fabDock.collapsed = d[FAB_COLLAPSED_KEY];
+            dock.classList.toggle('jp-fab-collapsed', fabDock.collapsed);
+          }
+        }).catch(function () {});
+      }
+    } catch (_) {}
+    return items;
+  }
+  function updateFabDockVisibility() {
+    if (!fabDock.root) return;
+    const show = !isDedicatedVideoReadingExcluded();
+    fabDock.root.style.display = show ? '' : 'none';
+    const nk = newsKit();
+    if (nk && typeof nk.isXSite === 'function') {
+      fabDock.root.classList.toggle('jp-fab-on-x', !!nk.isXSite(location.href));
+    }
+  }
+
   function furiBuildToggle() {
     if (!shadow || furi.btnEl) return;
+    const container = ensureFabDock() || shadow;
     const b = document.createElement('div');
     b.className = 'jp-yt-toggle jp-furi';
     b.textContent = 'ふ';
-    b.title = '四态智能注音：难词声调注音 / 生词琥珀微光 / 专名青标 / 熟词隐藏（点击开启，再点无损撤销）';
+    b.title = '四态智能注音 (Alt+F)：难词声调注音 / 生词琥珀微光 / 专名青标 / 熟词隐藏';
     b.addEventListener('click', function (e) {
       e.preventDefault();
       e.stopPropagation();
       furiToggle();
     });
-    shadow.appendChild(b);
+    container.appendChild(b);
     furi.btnEl = b;
   }
   function furiUpdateVisibility() {
@@ -6255,6 +6830,7 @@
     if (!furi.btnEl) return;
     const show = !isDedicatedVideoReadingExcluded();
     furi.btnEl.style.display = show ? '' : 'none';
+    updateFabDockVisibility();
   }
 
   // —— 整页句型预标注（1.6.2 / v1.8.0 升级「先ふ后文」无损协调 + 按可视屏段去重 + 全屏防穿透）——
@@ -6440,6 +7016,9 @@
           span.appendChild(range.extractContents());
           range.insertNode(span);
           gram.spans.push(span);
+          if (gram.spans.length > 260) {
+            gram.spans = gram.spans.filter(function (sp) { return sp && sp.isConnected !== false; });
+          }
           gram.itemByEl.set(span, w.it);
           wrapped++;
         } catch (_) {}
@@ -6717,6 +7296,7 @@
 
   function gramBuildToggle() {
     if (!shadow || gram.btnEl) return;
+    const container = ensureFabDock() || shadow;
     const b = document.createElement('div');
     b.className = 'jp-yt-toggle jp-gram';
     b.textContent = '文';
@@ -6726,7 +7306,7 @@
       e.stopPropagation();
       gramToggle();
     });
-    shadow.appendChild(b);
+    container.appendChild(b);
     gram.btnEl = b;
   }
   function gramUpdateVisibility() {
@@ -6736,6 +7316,7 @@
     if (!gram.btnEl) return;
     const show = !isDedicatedVideoReadingExcluded();
     gram.btnEl.style.display = show ? '' : 'none';
+    updateFabDockVisibility();
   }
 
   // —— v1.8.0 「対」整页双语段落对照开关（横排段下译文块 / 竖排 vertical-rl 段左竖排译文列）——
@@ -6778,16 +7359,17 @@
   }
   function bilingualBuildToggle() {
     if (!shadow || bilingual.btnEl) return;
+    const container = ensureFabDock() || shadow;
     const b = document.createElement('div');
     b.className = 'jp-yt-toggle jp-bilingual';
     b.textContent = '対';
-    b.title = '整页双语段落对照：首屏优先翻译正文各段，竖排自动生成段左竖排译文列（点击开启，再点关闭）';
+    b.title = '整页双语段落对照 (Alt+T)：首屏优先批量翻译正文/X 推文，竖排自动生成段左译文列';
     b.addEventListener('click', function (e) {
       e.preventDefault();
       e.stopPropagation();
       bilingualToggle().catch(function () {});
     });
-    shadow.appendChild(b);
+    container.appendChild(b);
     bilingual.btnEl = b;
   }
   function bilingualUpdateVisibility() {
@@ -6797,6 +7379,243 @@
     if (!bilingual.btnEl) return;
     const show = !isDedicatedVideoReadingExcluded();
     bilingual.btnEl.style.display = show ? '' : 'none';
+    updateFabDockVisibility();
+  }
+
+  // —— v1.9.0 轻量「生词复现」(Vocab Recall Glow，可选开启)：在文章/X 中微妙标出未掌握生词并悬停快评 ——
+  const RECALL_STYLE_ID = 'jpt-recall-style';
+  const vocabRecall = {
+    on: false,
+    spans: [],
+    entryByWord: new Map(),
+    pillEl: null,
+    hoverSpan: null,
+    hideTimer: 0,
+    styleEl: null,
+    mo: null,
+  };
+
+  function vocabRecallEnsureStyle() {
+    if (vocabRecall.styleEl && vocabRecall.styleEl.isConnected) return;
+    try {
+      const st = document.createElement('style');
+      st.id = RECALL_STYLE_ID;
+      st.textContent = 'span.jpt-recall-word { border-bottom: 1.5px dashed rgba(245, 158, 11, 0.72); background: rgba(245, 158, 11, 0.08); border-radius: 2px; cursor: pointer; }';
+      (document.head || document.documentElement).appendChild(st);
+      vocabRecall.styleEl = st;
+    } catch (_) {}
+  }
+
+  function vocabRecallEnsurePill() {
+    try { ensureUi(); } catch (_) { return null; }
+    if (!shadow) return null;
+    if (vocabRecall.pillEl && vocabRecall.pillEl.isConnected) return vocabRecall.pillEl;
+    const p = document.createElement('div');
+    p.className = 'jp-recall-pill';
+    attachPlayerEventShield(p);
+    p.addEventListener('click', function (e) {
+      const btn = e.target && e.target.closest ? e.target.closest('[data-ract]') : null;
+      if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const word = btn.getAttribute('data-word') || '';
+      const rating = Number(btn.getAttribute('data-rating') || 0);
+      const entry = vocabRecall.entryByWord.get(word);
+      if (word && (rating === 1 || rating === 3) && entry) {
+        const updated = bubbleFsrsReviewFn()(entry, rating, Date.now());
+        if (updated) {
+          vocabRecall.entryByWord.set(word, updated);
+          chrome.runtime.sendMessage({
+            type: 'UPDATE_VOCAB',
+            word: word,
+            patch: { fsrs: { s: updated.s, d: updated.d } },
+          }).catch(function () {});
+          showHint(rating === 3 ? '✓ 记得 · 已推进复习间隔' : '↻ 忘了 · 已加入优先复习');
+        }
+      }
+      p.style.display = 'none';
+    });
+    shadow.appendChild(p);
+    vocabRecall.pillEl = p;
+    return p;
+  }
+
+  function vocabRecallShowPill(span) {
+    const word = span && span.getAttribute('data-recall-word');
+    const entry = word && vocabRecall.entryByWord.get(word);
+    if (!entry) return;
+    const p = vocabRecallEnsurePill();
+    if (!p) return;
+    const badge = bubbleFsrsBadgeFn()(word, entry, null, Date.now());
+    const pct = badge && badge.tracked ? badge.retentionPct + '%' : '新词';
+    p.innerHTML =
+      '<div class="jp-recall-pill-head">' +
+        '<span class="jp-recall-pill-w">' + escapeHtml(word) + '</span>' +
+        (entry.kana ? '<span class="jp-recall-pill-k">' + escapeHtml(entry.kana) + '</span>' : '') +
+        '<span class="jp-recall-pill-r">' + escapeHtml(pct) + '</span>' +
+      '</div>' +
+      '<p class="jp-recall-pill-m">' + escapeHtml(String(entry.meaning || '').slice(0, 70)) + '</p>' +
+      '<div class="jp-recall-pill-acts">' +
+        '<button type="button" data-ract="rate" data-rating="3" data-word="' + escapeHtml(word) + '">✓ 记得</button>' +
+        '<button type="button" data-ract="rate" data-rating="1" data-word="' + escapeHtml(word) + '">↻ 忘了</button>' +
+      '</div>';
+    try {
+      const r = span.getBoundingClientRect();
+      p.style.display = 'block';
+      const vw = window.innerWidth || 1024;
+      const vh = window.innerHeight || 768;
+      const pw = p.offsetWidth || 240;
+      const ph = p.offsetHeight || 90;
+      const x = Math.min(Math.max(8, Math.round(r.left)), Math.max(8, vw - pw - 8));
+      let y = Math.round(r.bottom) + 6;
+      if (y + ph > vh - 8) y = Math.max(8, Math.round(r.top) - ph - 6);
+      p.style.left = x + 'px';
+      p.style.top = y + 'px';
+    } catch (_) {}
+  }
+
+  function vocabRecallOnMove(e) {
+    if (!vocabRecall.on || document.hidden) return;
+    const t = e.target;
+    if (fromUi(t)) {
+      if (vocabRecall.hideTimer) { clearTimeout(vocabRecall.hideTimer); vocabRecall.hideTimer = 0; }
+      return;
+    }
+    const sp = t && t.closest ? t.closest('span.jpt-recall-word') : null;
+    if (sp && sp === vocabRecall.hoverSpan) {
+      if (vocabRecall.hideTimer) { clearTimeout(vocabRecall.hideTimer); vocabRecall.hideTimer = 0; }
+      return;
+    }
+    if (sp) {
+      if (vocabRecall.hideTimer) { clearTimeout(vocabRecall.hideTimer); vocabRecall.hideTimer = 0; }
+      vocabRecall.hoverSpan = sp;
+      vocabRecallShowPill(sp);
+      return;
+    }
+    if (!vocabRecall.hideTimer && vocabRecall.hoverSpan) {
+      vocabRecall.hideTimer = setTimeout(function () {
+        vocabRecall.hideTimer = 0;
+        vocabRecall.hoverSpan = null;
+        if (vocabRecall.pillEl) vocabRecall.pillEl.style.display = 'none';
+      }, 320);
+    }
+  }
+
+  function vocabRecallHighlightElement(el, wordsByFirstChar) {
+    if (!el || el.isConnected === false) return 0;
+    const nodes = furiCollectTextNodesInPara(el);
+    let hits = 0;
+    withPluginSelfMutation(function () {
+      for (let ni = 0; ni < nodes.length && hits < 18; ni++) {
+        const node = nodes[ni];
+        if (!node || !node.parentNode) continue;
+        if (node.parentElement && node.parentElement.closest && node.parentElement.closest('.jpt-recall-word')) continue;
+        const text = node.nodeValue || '';
+        if (text.length < 2) continue;
+        let i = 0;
+        let changed = false;
+        let plain = '';
+        const frag = document.createDocumentFragment();
+        while (i < text.length) {
+          const list = wordsByFirstChar.get(text.charAt(i));
+          let matched = null;
+          if (list) {
+            for (let k = 0; k < list.length; k++) {
+              if (text.startsWith(list[k], i)) { matched = list[k]; break; }
+            }
+          }
+          if (matched) {
+            if (plain) { frag.appendChild(document.createTextNode(plain)); plain = ''; }
+            const sp = document.createElement('span');
+            sp.className = 'jpt-recall-word';
+            sp.setAttribute('data-jpt-vocab', '1');
+            sp.setAttribute('data-recall-word', matched);
+            sp.textContent = matched;
+            frag.appendChild(sp);
+            vocabRecall.spans.push(sp);
+            i += matched.length;
+            changed = true;
+            hits++;
+          } else {
+            plain += text.charAt(i);
+            i++;
+          }
+        }
+        if (changed) {
+          if (plain) frag.appendChild(document.createTextNode(plain));
+          node.parentNode.replaceChild(frag, node);
+        }
+      }
+    });
+    if (vocabRecall.spans.length > 300) {
+      vocabRecall.spans = vocabRecall.spans.filter(function (s) { return s && s.isConnected !== false; });
+    }
+    return hits;
+  }
+
+  async function vocabRecallStart() {
+    if (isDedicatedVideoReadingExcluded() || !ctxAlive()) return;
+    vocabRecallStop();
+    vocabRecall.on = true;
+    try {
+      const res = await chrome.runtime.sendMessage({ type: 'GET_VOCAB' }).catch(function () { return null; });
+      if (!vocabRecall.on) return;
+      const list = (res && Array.isArray(res.list)) ? res.list : [];
+      const byFirst = new Map();
+      vocabRecall.entryByWord.clear();
+      for (let i = 0; i < list.length; i++) {
+        const it = list[i];
+        if (!it || it.type === 'sentence' || it.mastered) continue;
+        const w = String(it.word || '').trim();
+        if (w.length < 2 || w.length > 16 || !looksJapanese(w)) continue;
+        if (vocabRecall.entryByWord.has(w)) continue;
+        vocabRecall.entryByWord.set(w, it);
+        const ch = w.charAt(0);
+        let arr = byFirst.get(ch);
+        if (!arr) { arr = []; byFirst.set(ch, arr); }
+        arr.push(w);
+      }
+      if (!vocabRecall.entryByWord.size) return;
+      for (const arr of byFirst.values()) arr.sort(function (a, b) { return b.length - a.length; });
+      vocabRecallEnsureStyle();
+      const nk = newsKit();
+      const items = (nk && typeof nk.extractArticleElements === 'function')
+        ? nk.extractArticleElements(document, location.href, { includeHeadings: true, minLen: 4, maxCount: 200 })
+        : [];
+      for (let i = 0; i < items.length; i++) vocabRecallHighlightElement(items[i].el, byFirst);
+      document.addEventListener('mousemove', vocabRecallOnMove, { capture: true, passive: true });
+      if (nk && typeof nk.createSafeArticleObserver === 'function') {
+        const rule = typeof nk.matchNewsSiteRule === 'function' ? nk.matchNewsSiteRule(location.href, document) : null;
+        const root = (typeof nk.findBestContainerByDensity === 'function' && nk.findBestContainerByDensity(document, rule)) || document.body;
+        if (root) {
+          vocabRecall.mo = nk.createSafeArticleObserver(root, function (freshEls) {
+            if (!vocabRecall.on) return;
+            for (let i = 0; i < freshEls.length; i++) vocabRecallHighlightElement(freshEls[i], byFirst);
+          }, { paraSelector: (rule && rule.paraSelector) || undefined });
+        }
+      }
+    } catch (_) {}
+  }
+
+  function vocabRecallStop() {
+    vocabRecall.on = false;
+    document.removeEventListener('mousemove', vocabRecallOnMove, { capture: true, passive: true });
+    if (vocabRecall.mo) { try { vocabRecall.mo.disconnect(); } catch (_) {} vocabRecall.mo = null; }
+    if (vocabRecall.hideTimer) { clearTimeout(vocabRecall.hideTimer); vocabRecall.hideTimer = 0; }
+    vocabRecall.hoverSpan = null;
+    if (vocabRecall.pillEl) vocabRecall.pillEl.style.display = 'none';
+    withPluginSelfMutation(function () {
+      const parents = new Set();
+      for (let i = 0; i < vocabRecall.spans.length; i++) {
+        const sp = vocabRecall.spans[i];
+        if (sp && sp.parentNode) {
+          parents.add(sp.parentNode);
+          replaceElementWithNodes(sp, [document.createTextNode(sp.textContent || '')]);
+        }
+      }
+      for (const p of parents) normalizeElementTextNodes(p);
+    });
+    vocabRecall.spans.length = 0;
   }
 
   // —— 防划选破除引擎（v1.6.3）：user-select:none 站点与 selectstart/copy 事件拦截的放行 ——
@@ -6845,7 +7664,7 @@
     document.addEventListener('copy', vtGuardSelectionEvent, { capture: true, passive: false });
   }
 
-  // 破除引擎开启：注入 user-select 覆盖样式（幂等）+ 确保事件守卫已挂
+  // 破除引擎开启：注入 user-select 覆盖样式（幂等）+ 给 html 挂 data-jpt-unblock 让选择器生效 + 挂事件守卫
   function enableTextSelectionFallback() {
     if (!unblockStyleEl || !unblockStyleEl.isConnected) {
       try {
@@ -6856,6 +7675,11 @@
         (document.head || document.documentElement).appendChild(unblockStyleEl);
       } catch (_) {}
     }
+    try {
+      if (document.documentElement && typeof document.documentElement.setAttribute === 'function') {
+        document.documentElement.setAttribute('data-jpt-unblock', '1');
+      }
+    } catch (_) {}
     vtWireUnblockGuard();
   }
 
@@ -7096,7 +7920,7 @@
       const u = new SpeechSynthesisUtterance(chunk);
       if (voice) u.voice = voice;
       u.lang = (voice && voice.lang) || 'ja-JP';
-      u.rate = 0.95 * ((settings && Number(settings.ttsRate)) || 1);
+      u.rate = effectiveTtsRate();
       u.onend = u.onerror = function () {
         if (gen !== paraRead.gen) return;
         setTimeout(function () { readSpeakNext(chunks, gen); }, 60);
@@ -7210,6 +8034,19 @@
     });
   } catch (_) {}
 
+  let xInlineCtrl = null;
+  function syncXTweetInline() {
+    const nk = newsKit();
+    if (!nk || typeof nk.isXSite !== 'function' || typeof nk.createXTweetInlineController !== 'function') return;
+    if (siteDisabled() || !nk.isXSite(location.href)) {
+      if (xInlineCtrl) { try { xInlineCtrl.stop(document); } catch (_) {} }
+      return;
+    }
+    const ctrl = ensureBilingualCtrl();
+    if (!xInlineCtrl) xInlineCtrl = nk.createXTweetInlineController(ctrl);
+    xInlineCtrl.start(document, location.href);
+  }
+
   async function ytInit() {
     furiUpdateVisibility();
     gramUpdateVisibility();
@@ -7217,23 +8054,56 @@
     vtProbeUnblock();
     ytAbCancel(false);
     readSysMaybeEnable();
+    syncXTweetInline();
+    if (settings.vocabRecallGlow && !isDedicatedVideoReadingExcluded()) {
+      vocabRecallStart().catch(function () {});
+    } else if (vocabRecall.on) {
+      vocabRecallStop();
+    }
+
+    // X / SPA 路由切换时，若「対」或「ふ」处于开启状态则自动重挂新视图容器
+    if (bilingual.on && bilingual.ctrl) {
+      try { bilingual.ctrl.start(document, location.href); } catch (_) {}
+    }
+    if (furi.on) {
+      try { furiRefresh(); } catch (_) {}
+    }
 
     const lk = liveKit();
+    const vk = videoKit();
+    const teardownVod = function () {
+      if (!vk) return;
+      try {
+        if (typeof vk.destroyVodSubtitles === 'function') vk.destroyVodSubtitles();
+        else if (typeof vk.teardownVodSubtitles === 'function') vk.teardownVodSubtitles();
+      } catch (_) {}
+    };
     if (!vpIsVideoPage()) {
       if (lk && typeof lk.stop === 'function' && lk.isActive && lk.isActive()) lk.stop();
+      teardownVod();
       return;
     }
 
-    // v1.8.0：YouTube 直播 / Twitch 如需实时层仍交由 __JP_LIVE_KIT__ 接管；常规视频只保留开 CC 点字幕翻译
-    const isLiveNow = vpIsLivestream() || vpPlatform() === 'twitch';
+    // v1.9.0：严格区分直播与 VOD（Twitch VOD /videos/* 与 /clip/* 走 VOD 交互双语字幕，不误入 Live 模式）
+    const isLiveNow = vpIsLivestream();
     if (isLiveNow && lk && typeof lk.start === 'function') {
+      teardownVod();
       lk.start({
-        bilingualOn: false,
         isBubbleOpen: function () { return !!(bubble && bubble.classList.contains('jp-show')); },
         onWordLookup: handleLiveWordLookup,
       });
-    } else if (lk && typeof lk.stop === 'function' && lk.isActive && lk.isActive()) {
-      lk.stop();
+    } else {
+      if (lk && typeof lk.stop === 'function' && lk.isActive && lk.isActive()) lk.stop();
+      if (vk && typeof vk.initVodSubtitles === 'function') {
+        try {
+          vk.initVodSubtitles({
+            autoPause: settings.autoPauseVideo !== false,
+            isBubbleOpen: function () { return !!(bubble && bubble.classList.contains('jp-show')); },
+            onWordLookup: handleLiveWordLookup,
+            onHint: showHint,
+          });
+        } catch (_) {}
+      }
     }
   }
 
@@ -7251,19 +8121,29 @@
       setTimeout(function () { if (!furi.on) furiToggle(); }, 600);
     }
     setTimeout(function () { readSysMaybeEnable(); }, 800);
+    let lastRouteKey = location.pathname + location.search;
+    const onRouteChange = function () {
+      const now = location.pathname + location.search;
+      if (now === lastRouteKey) return;
+      lastRouteKey = now;
+      setTimeout(function () { ytInit().catch(function () {}); }, 120);
+    };
     try {
       window.addEventListener('yt-navigate-finish', function () {
+        lastRouteKey = location.pathname + location.search;
         ytInit().catch(function () {});
       }, true);
+      window.addEventListener('popstate', onRouteChange);
+      window.addEventListener('hashchange', onRouteChange);
     } catch (_) {}
-    let ytLastPath = location.pathname + location.search;
-    setInterval(function () {
-      const now = location.pathname + location.search;
-      if (now !== ytLastPath) {
-        ytLastPath = now;
-        ytInit().catch(function () {});
-      }
-    }, 1000);
+    // 优先使用现代 Navigation API（零轮询开销），缺失时降级为仅在前台激活的低频 2.5s 检查
+    if (typeof window !== 'undefined' && window.navigation && typeof window.navigation.addEventListener === 'function') {
+      try { window.navigation.addEventListener('navigatesuccess', onRouteChange); } catch (_) {}
+    } else {
+      setInterval(function () {
+        if (!document.hidden) onRouteChange();
+      }, 2500);
+    }
   }
 
   // 自动化验证钩子（无密钥）
@@ -7475,6 +8355,23 @@
     bilingual: {
       toggle: bilingualToggle,
       isActive: function () { return !!bilingual.on; },
+    },
+    hover: {
+      extractWordAt: extractHoverWordAt,
+      modifierMatches: hoverModifierMatches,
+      clearHighlight: clearHoverHighlight,
+    },
+    shouldAutoSpeakWord: shouldAutoSpeakWord,
+    autoSpeakOnSelect: function () { return settings.autoSpeakOnSelect !== false; },
+    pitch: {
+      morae: morae,
+      pitchVisual: pitchVisual,
+      pitchKernel: pitchKernel,
+    },
+    vocabRecall: {
+      start: vocabRecallStart,
+      stop: vocabRecallStop,
+      isActive: function () { return !!vocabRecall.on; },
     },
     fullscreen: {
       syncMount: syncHostFullscreenMount,

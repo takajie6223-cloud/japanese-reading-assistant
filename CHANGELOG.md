@@ -1,5 +1,26 @@
 # Changelog
 
+## [2.0.0]
+
+100% free, zero-API-key major release upgrading translation speed & quality, pronunciation, X/article reading, YouTube/Twitch VOD & live subtitles, and FSRS vocabulary review:
+
+- **Deinflection & Japanese Internet/X/VTuber Slang (`src/lib/dict-core.js`)**:
+  - Rebuilt `DEINFLECT_RULES` + `localDictLookupInflected` with POS-class validation, complete 9-row godan conjugations, casual/spoken contractions, and frequency tie-breaking (eliminating false noun/numeral collisions).
+  - Added ~200 curated Japanese Internet / X / VTuber / live-stream slang entries (`草`, `www`, `てぇてぇ`, `推し`, `ガチ`, `エモい`, `バズる`, `沼る`, `ワンチャン`, `8888`, etc.) and spoken elongation normalizer (`すげえええ` → `すごい`, `やばっ` → `やばい`).
+- **Free Multi-Engine MT Cascade, Batching & L2 Cache (`src/background/sw-translate.js`)**:
+  - 100% free cascade: Chrome on-device `Translator` (feature-detected) → Google `gtx` (forced `sl=ja` on Japanese text, POST for long text, `AbortController`) → Microsoft Edge Free Neural Translator (cached JWT + native JSON array batching) → 450ms staggered `clients5` hedge → MyMemory.
+  - Added `BATCH_TRANSLATE_SENTENCES`, persistent IndexedDB L2 MT cache (`jp-mt-cache-v1`, 5,000-entry LRU, 14-day TTL), and in-flight single-flight deduplication; fixed `versions.json` IDB cache keys for `names2`/`namesKana2` & `loadReverseDict()`.
+- **Free Neural TTS, Offscreen Playback, Auto-Pronounce & Pitch Accent (`src/background/sw-tts.js`, `src/background/offscreen.js`, `src/lib/tts.js`, `src/lib/romaji.js`)**:
+  - Added 100% free TTS cascade (optional local VOICEVOX/AivisSpeech → Google Translate TTS MP3 → Web Speech fallback) with IndexedDB audio blob cache (`jp-tts-cache-v1`), CSP-safe Offscreen playback (`0.75x`/`1.0x`/`1.25x`), and `autoSpeakOnSelect` (default ON) auto-pronunciation on word selection.
+  - Fixed Tokyo pitch accent rendering (`i > 0 && i < k` and independent `っ`/`ッ`/`ー` morae), kana-only pitch lookup fallback, and `romaji.js` (`nn`, `n'`, `tch`, `m`+`b/p`, Kunrei-shiki, `l`-small kana).
+- **X (Twitter) & Web Reading UX (`src/content/content.js`, `src/content/content-news.js`, `src/popup/*`, `src/options/*`)**:
+  - Added native X (`x.com`/`twitter.com`) `[data-testid="tweetText"]` bilingual engine with inline `訳` buttons, Light/Dim/Lights-Out theme detection, detached-node pruning, and instant `Shift+Hover` zero-click lookup (`CSS.highlights`), plus decluttered bubble, collapsible FAB dock, streamlined Popup quick toggles, and 4-tab dark-mode Options.
+- **YouTube & Twitch VOD Dual Subtitles & Flicker-Free Live Overlay (`src/content/content-video.js`, `src/content/content-live.js`, `src/background/sw-live-asr.js`, `src/background/offscreen-asr.js`, `src/sidepanel/live-transcript.js`)**:
+  - Added YouTube/Twitch VOD interactive dual-language subtitles with 30s batch prefetch, clickable word tokens, auto-pause/auto-resume, cue shortcuts (`Alt+Left`/`Right`/`R`/`L`/`T`), one-click `★ 存句`, and Side Panel transcript sync.
+  - Made Live Overlay flicker-free, draggable/resizable, and default bilingual, with hardened ASR timeouts/reconnects and tab-close cleanup.
+- **FSRS-4.5 & Study Loop (`src/lib/study.js`, `src/lib/export.js`, `src/sidepanel/*`)**:
+  - Fixed FSRS-4.5 initial stability `S0(G)` / `D0(G)`, added live predicted interval labels (`1/2/3/4`), Anki-style 10m in-session relearning, `REVIEW_UNDO` persistence, `🎧 听音` audio-first review mode, 3-tab Side Panel navigation, and enriched pitch/JLPT/timestamped CSV/TSV/Markdown/AnkiConnect exports.
+
 ## v1.8.0
 
 - First open-source release of 日语划词翻译 (Japanese Reading Assistant).
